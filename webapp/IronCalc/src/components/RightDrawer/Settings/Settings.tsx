@@ -1,6 +1,7 @@
 import {
   columnNameFromNumber,
   columnNumberFromName,
+  type DateSystem,
   type FocusOnOpen,
   getAllTimezones,
   getSupportedLocales,
@@ -13,6 +14,7 @@ import { Button } from "../../Button/Button";
 import { IconButton } from "../../Button/IconButton";
 import "./settings.css";
 import { Input } from "../../Input/Input";
+import { Radio } from "../../Radio/Radio";
 import { Select } from "../../Select/Select";
 import { Switch } from "../../Switch/Switch";
 import { LAST_COLUMN, LAST_ROW } from "../../WorksheetCanvas/constants";
@@ -22,6 +24,7 @@ type SettingsProps = {
   initialLocale: string;
   initialTimezone: string;
   initialLanguage: string;
+  initialDateSystem: DateSystem;
   // The cell the workbook focuses on when opened, undefined if the setting is off
   initialFocusOnOpen: FocusOnOpen | undefined;
   worksheets: WorksheetProperties[];
@@ -31,9 +34,12 @@ type SettingsProps = {
     locale: string,
     timezone: string,
     language: string,
+    dateSystem: DateSystem,
     focusOnOpen: FocusOnOpen | null,
   ) => void;
 };
+
+const dateSystems: DateSystem[] = ["IronCalc", "Excel1900", "Excel1904"];
 
 // Parses a cell reference like "C5" (or "$C$5")
 const parseCellReference = (
@@ -126,6 +132,9 @@ const Settings = (properties: SettingsProps) => {
   const [selectedLanguage, setSelectedLanguage] = useState(
     properties.initialLanguage,
   );
+  const [selectedDateSystem, setSelectedDateSystem] = useState<DateSystem>(
+    properties.initialDateSystem,
+  );
 
   // Focus on open: the sheet (its index) and the cell (as text, like "C5")
   const initialFocus = properties.initialFocusOnOpen;
@@ -138,15 +147,19 @@ const Settings = (properties: SettingsProps) => {
   const [focusSheet, setFocusSheet] = useState(initialFocusSheet);
   const [focusCell, setFocusCell] = useState(initialFocusCell);
   const focusDescriptionId = useId();
+  const dateSystemDescriptionId = useId();
+  const dateSystemGroupName = useId();
 
   useEffect(() => {
     setSelectedLocale(properties.initialLocale);
     setSelectedTimezone(properties.initialTimezone);
     setSelectedLanguage(properties.initialLanguage);
+    setSelectedDateSystem(properties.initialDateSystem);
   }, [
     properties.initialLocale,
     properties.initialTimezone,
     properties.initialLanguage,
+    properties.initialDateSystem,
   ]);
 
   useEffect(() => {
@@ -190,6 +203,7 @@ const Settings = (properties: SettingsProps) => {
       selectedLocale,
       selectedTimezone,
       selectedLanguage,
+      selectedDateSystem,
       focusEnabled && parsedFocusCell
         ? { sheet: focusSheet, ...parsedFocusCell }
         : null,
@@ -273,6 +287,40 @@ const Settings = (properties: SettingsProps) => {
             />
           </div>
         </div>
+        <fieldset
+          className="ic-settings-section ic-settings-fieldset"
+          aria-describedby={dateSystemDescriptionId}
+        >
+          <legend className="ic-settings-section-title">
+            {t("settings.date_system.title")}
+          </legend>
+          <p id={dateSystemDescriptionId} className="ic-settings-description">
+            {t("settings.date_system.helper")}
+          </p>
+          <div className="ic-settings-fields">
+            {dateSystems.map((dateSystem) => (
+              <Radio
+                key={dateSystem}
+                name={dateSystemGroupName}
+                label={
+                  <>
+                    {t(`settings.date_system.${dateSystem}.label`)}
+                    {dateSystem === "IronCalc" && (
+                      <span className="ic-settings-badge">
+                        {t("settings.date_system.default")}
+                      </span>
+                    )}
+                  </>
+                }
+                description={t(
+                  `settings.date_system.${dateSystem}.description`,
+                )}
+                checked={selectedDateSystem === dateSystem}
+                onChange={() => setSelectedDateSystem(dateSystem)}
+              />
+            ))}
+          </div>
+        </fieldset>
         <div className="ic-settings-section">
           <Switch
             className="ic-settings-section-switch"

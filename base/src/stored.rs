@@ -9,7 +9,7 @@
 //! had is read with the types it had then, kept for that, and turned into
 //! the model of now.
 
-use crate::types::{Workbook, Worksheet};
+use crate::types::{DateSystem, Workbook, WorkbookSettings, Worksheet};
 
 /// What a stored workbook starts with. A workbook stored without it starts
 /// with the length of its list of shared strings, which is never these four
@@ -17,8 +17,9 @@ use crate::types::{Workbook, Worksheet};
 const MARK: [u8; 4] = *b"\0ICW";
 
 /// The version written now. 2 added images and charts: `Workbook::media`
-/// and `Worksheet::drawings`.
-const VERSION: u16 = 2;
+/// and `Worksheet::drawings`. 3 added the date system
+/// (`WorkbookSettings::date_system`) and `Workbook::named_functions`.
+const VERSION: u16 = 3;
 
 /// The stored form of a workbook.
 pub fn workbook_to_bytes(workbook: &Workbook) -> Vec<u8> {
@@ -36,7 +37,7 @@ pub fn workbook_from_bytes(bytes: &[u8]) -> Result<Workbook, String> {
     let Some(rest) = bytes.strip_prefix(&MARK) else {
         // Version 0, stored before there was a mark: the layout of version 1
         return bitcode::decode::<v1::Workbook>(bytes)
-            .map(Workbook::from)
+            .map(|old| Workbook::from(v2::Workbook::from(old)))
             .map_err(fail);
     };
     let (Some(version), Some(body)) = (rest.get(..2), rest.get(2..)) else {
@@ -44,9 +45,12 @@ pub fn workbook_from_bytes(bytes: &[u8]) -> Result<Workbook, String> {
     };
     match u16::from_le_bytes([version[0], version[1]]) {
         1 => bitcode::decode::<v1::Workbook>(body)
+            .map(|old| Workbook::from(v2::Workbook::from(old)))
+            .map_err(fail),
+        2 => bitcode::decode::<v2::Workbook>(body)
             .map(Workbook::from)
             .map_err(fail),
-        2 => bitcode::decode(body).map_err(fail),
+        3 => bitcode::decode(body).map_err(fail),
         later => Err(format!(
             "The workbook was stored by a later version of IronCalc (stored form {later})"
         )),
@@ -54,16 +58,18 @@ pub fn workbook_from_bytes(bytes: &[u8]) -> Result<Workbook, String> {
 }
 
 /// The workbook and the sheet as versions 0 and 1 stored them, before images
-/// and charts. Their other types have not changed.
+/// and charts. Their settings are those of version 2; their other types have
+/// not changed.
 mod v1 {
     use std::collections::HashMap;
 
     use bitcode::{Decode, Encode};
 
+    use super::v2::WorkbookSettings;
     use crate::cf_types::ConditionalFormatting;
     use crate::types::{
         Col, Color, Comment, DefinedName, Link, MergedCell, Metadata, Row, SheetData, SheetState,
-        Styles, Table, Theme, WorkbookSettings,
+        Styles, Table, Theme,
     };
 
     #[derive(Encode, Decode)]
@@ -124,9 +130,9 @@ impl From<v1::Worksheet> for Worksheet {
     }
 }
 
-impl From<v1::Workbook> for Workbook {
-    fn from(old: v1::Workbook) -> Workbook {
-        Workbook {
+impl From<v1::Workbook> for v2::Workbook {
+    fn from(old: v1::Workbook) -> v2::Workbook {
+        v2::Workbook {
             shared_strings: old.shared_strings,
             defined_names: old.defined_names,
             worksheets: old.worksheets.into_iter().map(Worksheet::from).collect(),
@@ -138,5 +144,65 @@ impl From<v1::Workbook> for Workbook {
             theme: old.theme,
             media: Vec::new(),
         }
+    }
+}
+
+/// The workbook and its settings as version 2 stored them, before the date
+/// system and named functions. Their other types have not changed.
+mod v2 {
+    use std::collections::HashMap;
+
+    use bitcode::{Decode, Encode};
+
+    use crate::drawings::Media;
+    use crate::types::{DefinedName, FocusOnOpen, Metadata, Styles, Table, Theme, Worksheet};
+
+    #[derive(Encode, Decode)]
+    pub(super) struct WorkbookSettings {
+        pub tz: String,
+        pub locale: String,
+        pub focus_on_open: Option<FocusOnOpen>,
+    }
+
+    #[derive(Encode, Decode)]
+    pub(super) struct Workbook {
+        pub shared_strings: Vec<String>,
+        pub defined_names: Vec<DefinedName>,
+        pub worksheets: Vec<Worksheet>,
+        pub styles: Styles,
+        pub name: String,
+        pub settings: WorkbookSettings,
+        pub metadata: Metadata,
+        pub tables: HashMap<String, Table>,
+        pub theme: Theme,
+        pub media: Vec<Media>,
+    }
+}
+
+impl From<v2::Workbook> for Workbook {
+    fn from(old: v2::Workbook) -> Workbook {
+        let mut workbook = Workbook {
+            shared_strings: old.shared_strings,
+            defined_names: old.defined_names,
+            named_functions: Vec::new(),
+            worksheets: old.worksheets,
+            styles: old.styles,
+            name: old.name,
+            settings: WorkbookSettings {
+                tz: old.settings.tz,
+                locale: old.settings.locale,
+                focus_on_open: old.settings.focus_on_open,
+                // Version 2 knew one date system, the one IronCalc had
+                date_system: DateSystem::IronCalc,
+            },
+            metadata: old.metadata,
+            tables: old.tables,
+            theme: old.theme,
+            media: old.media,
+        };
+        // A defined name whose formula was a LAMBDA is a named function now,
+        // as it is when an xlsx file is read
+        workbook.lambda_defined_names_to_named_functions();
+        workbook
     }
 }

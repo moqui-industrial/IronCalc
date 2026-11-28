@@ -6,7 +6,8 @@
 
 use crate::expressions::types::Area;
 use crate::test::util::new_empty_model;
-use crate::{DefinedNameEntry, EvaluationChanges, Model};
+use crate::types::DateSystem;
+use crate::{DefinedNameEntry, EvaluationChanges, Model, NamedFunctionEntry};
 
 fn cell(sheet: u32, row: i32, column: i32) -> Area {
     Area {
@@ -213,6 +214,77 @@ fn defined_names_and_other_sheets() {
     let changes = edit(&mut model, "Data!A1", "1");
     assert_eq!(changes.formulas_run, 2);
     assert_eq!(model._get_text("B2"), *"10");
+}
+
+#[test]
+fn names_named_functions_and_the_date_system_evaluate_their_readers() {
+    // None of these writes a cell, so none says what changed: each
+    // evaluates the workbook itself, and what an edit after it runs is
+    // recorded again
+    let mut model = new_empty_model();
+    model._set("A1", "3");
+    model._set("A2", "4");
+    model._set("A3", "1");
+    model
+        .new_defined_name(DefinedNameEntry::new("amounts", "=Sheet1!$A$1:$A$1"))
+        .unwrap();
+    model
+        .new_named_function(
+            NamedFunctionEntry::new("TWICE", "=x * 2")
+                .parameters(vec![crate::types::NamedFunctionParameter::new("x")]),
+        )
+        .unwrap();
+    model._set("B1", "=SUM(amounts)");
+    model._set("B2", "=TWICE(A1)");
+    model._set("B3", "=YEAR(A3)");
+    model.evaluate();
+    assert_eq!(model._get_text("B1"), *"3");
+    assert_eq!(model._get_text("B2"), *"6");
+    assert_eq!(model._get_text("B3"), *"1899");
+
+    model
+        .update_defined_name(
+            "amounts",
+            None,
+            DefinedNameEntry::new("amounts", "=Sheet1!$A$1:$A$2"),
+        )
+        .unwrap();
+    model.evaluate_changes();
+    assert_eq!(model._get_text("B1"), *"7");
+    // The name's new range is on record
+    let changes = edit(&mut model, "A2", "5");
+    assert!(!changes.full);
+    assert_eq!(model._get_text("B1"), *"8");
+
+    model
+        .update_named_function(
+            "TWICE",
+            None,
+            NamedFunctionEntry::new("TWICE", "=x * 3")
+                .parameters(vec![crate::types::NamedFunctionParameter::new("x")]),
+        )
+        .unwrap();
+    model.evaluate_changes();
+    assert_eq!(model._get_text("B2"), *"9");
+    // A formula that calls a named function is a dynamic array (it may
+    // spill), so an edit it reads evaluates everything
+    let changes = edit(&mut model, "A1", "1");
+    assert!(changes.full);
+    assert_eq!(model._get_text("B2"), *"3");
+    assert_eq!(model._get_text("B1"), *"6");
+    model._set("B2", "");
+    model.evaluate_changes();
+
+    model.set_date_system(DateSystem::Excel1904);
+    model.evaluate_changes();
+    assert_eq!(model._get_text("B3"), *"1904");
+    let changes = edit(&mut model, "A3", "400");
+    assert!(!changes.full);
+    assert_eq!(model._get_text("B3"), *"1905");
+
+    model.delete_defined_name("amounts", None).unwrap();
+    model.evaluate_changes();
+    assert_eq!(model._get_text("B1"), *"#NAME?");
 }
 
 #[test]

@@ -1,5 +1,4 @@
 #![allow(clippy::unwrap_used)]
-#![allow(clippy::panic)]
 
 //! # A note on shared formulas
 //! Although both Excel and IronCalc uses shared formulas they are used in a slightly different way that cannot be mapped 1-1
@@ -40,7 +39,10 @@ use ironcalc_base::{
 
 use crate::export::conditional_formatting::get_conditional_formatting_xml;
 
-use super::{escape::escape_xml, xml_constants::XML_DECLARATION};
+use super::{
+    escape::escape_xml, value_metadata::get_value_metadata_attribute,
+    xml_constants::XML_DECLARATION,
+};
 
 fn get_range_str(row: i32, column: i32, width: i32, height: i32) -> Option<String> {
     let column1 = number_to_column(column)?;
@@ -49,13 +51,35 @@ fn get_range_str(row: i32, column: i32, width: i32, height: i32) -> Option<Strin
     Some(format!("{}{}:{}{}", column1, row, column2, row2))
 }
 
-/// The `t="e"` attribute and the cached `<v>` of a formula that evaluates to an error.
+/// The value of an error in a `t="e"` cell.
+/// Only the errors of the xlsx standard can be written there: with any other Excel offers
+/// to repair the file and other readers (calamine) do not read the sheet at all.
+/// Excel writes the errors older versions do not know (#SPILL!, #CALC!) as #VALUE!, with
+/// the actual error in the value metadata (see `value_metadata.rs`), and so do we.
+/// The errors only IronCalc has are also #VALUE!, but nothing says which one they were.
+fn get_xlsx_error(ei: &Error) -> &'static str {
+    match ei {
+        Error::NULL => "#NULL!",
+        Error::REF => "#REF!",
+        Error::NAME => "#NAME?",
+        Error::VALUE => "#VALUE!",
+        Error::DIV => "#DIV/0!",
+        Error::NA => "#N/A",
+        Error::NUM => "#NUM!",
+        Error::SPILL | Error::CALC | Error::ERROR | Error::NIMPL | Error::CIRC => "#VALUE!",
+    }
+}
+
+/// The attributes (`t="e"` and `vm`) and the cached `<v>` of a formula that evaluates to an error.
 /// Excel only knows the xlsx errors: a cached #CIRC!, #ERROR! or #N/IMPL makes it offer to
 /// repair the file, so for those both are left out and Excel calculates the formula itself.
-fn get_formula_error_parts(ei: &Error) -> (&'static str, String) {
+fn get_formula_error_parts(ei: &Error) -> (String, String) {
     match ei {
-        Error::CIRC | Error::ERROR | Error::NIMPL => ("", String::new()),
-        _ => (" t=\"e\"", format!("<v>{ei}</v>")),
+        Error::CIRC | Error::ERROR | Error::NIMPL => (String::new(), String::new()),
+        _ => (
+            format!(" t=\"e\"{}", get_value_metadata_attribute(ei)),
+            format!("<v>{}</v>", get_xlsx_error(ei)),
+        ),
     }
 }
 
@@ -307,8 +331,10 @@ pub(crate) fn get_worksheet_xml(
                 }
                 Cell::ErrorCell { ei, s } => {
                     let style = get_cell_style_attribute(*s);
+                    let vm = get_value_metadata_attribute(ei);
+                    let v = get_xlsx_error(ei);
                     row_data_str.push(format!(
-                        "<c r=\"{cell_name}\" t=\"e\"{style}><v>{ei}</v></c>"
+                        "<c r=\"{cell_name}\" t=\"e\"{style}{vm}><v>{v}</v></c>"
                     ));
                 }
                 Cell::SpillCell {
@@ -332,17 +358,53 @@ pub(crate) fn get_worksheet_xml(
                         "<c r=\"{cell_name}\" t=\"s\"{style}><v>{si}</v></c>"
                     ));
                 }
+                // A formula that was never evaluated (for instance typed while the
+                // evaluation was paused) is written without a cached value.
+                // Excel calculates it when it opens the file.
                 Cell::CellFormula {
+                    f,
                     v: FormulaValue::Unevaluated,
-                    ..
-                }
-                | Cell::ArrayFormula {
-                    v: FormulaValue::Unevaluated,
-                    ..
+                    s,
                 } => {
-                    // TODO: We should NOT panic here.
-                    // Is there like an "import error" we can set in Excel?
-                    panic!("Model needs to be evaluated before saving!");
+                    let formula = get_formula_attribute(
+                        worksheet.get_name(),
+                        row_index,
+                        column_index,
+                        &parsed_formulas[*f as usize].0,
+                    );
+                    let style = get_cell_style_attribute(*s);
+                    row_data_str.push(format!("<c r=\"{cell_name}\"{style}><f>{formula}</f></c>"));
+                }
+                Cell::ArrayFormula {
+                    f,
+                    v: FormulaValue::Unevaluated,
+                    s,
+                    r,
+                    kind,
+                } => {
+                    let node = match parsed_formulas.get(*f as usize) {
+                        Some(node) => node,
+                        None => continue,
+                    };
+                    let formula = get_array_formula_attribute(
+                        worksheet.get_name(),
+                        row_index,
+                        column_index,
+                        &node.0,
+                    );
+                    let style = get_cell_style_attribute(*s);
+                    let range = match get_range_str(row_index, column_index, r.0, r.1) {
+                        Some(range) => range,
+                        None => continue,
+                    };
+                    let cm = if matches!(kind, ArrayKind::Dynamic) {
+                        r#" cm="1""#
+                    } else {
+                        ""
+                    };
+                    row_data_str.push(format!(
+                        r#"<c r="{cell_name}"{style}{cm}><f t="array" ref="{range}">{formula}</f></c>"#
+                    ));
                 }
                 Cell::CellFormula {
                     f,

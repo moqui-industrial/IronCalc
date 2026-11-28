@@ -7,6 +7,7 @@ mod styles;
 mod tables;
 mod theme;
 mod util;
+mod value_metadata;
 mod workbook;
 mod worksheets;
 mod xml;
@@ -24,17 +25,19 @@ use ironcalc_base::{
         parser::{new_parser_english, stringify::to_english_string},
         types::CellReferenceRC,
     },
-    types::{Metadata, Workbook, WorkbookSettings},
+    types::{DateSystem, Metadata, Workbook, WorkbookSettings},
     Model,
 };
 
 use crate::error::XlsxError;
+use crate::export::doc_props::date_system_from_property_value;
 
 use shared_strings::{read_shared_strings, SharedStringTable};
 
-use metadata::load_metadata;
+use metadata::{load_date_system_property, load_metadata};
 use styles::load_styles;
 use util::get_attribute;
+use value_metadata::load_value_metadata;
 use workbook::load_workbook;
 use worksheets::{load_sheets, Relationship};
 
@@ -89,6 +92,31 @@ fn reparse_formula_hack(formula: &str, worksheets: &[String]) -> Result<String, 
     Ok(to_english_string(&t, &cell_reference))
 }
 
+/// Picks the date system of an imported file.
+///
+/// * `workbookPr/@date1904` wins: the file stores every date serial in the
+///   1904 system.
+/// * Otherwise the `IronCalcDateSystem` custom property, written by IronCalc on
+///   export, tells the 1900 and IronCalc systems apart.
+/// * Otherwise files written by LibreOffice use its own system (serial 0 is
+///   1899-12-30, no 29 February 1900), which is the IronCalc one. LibreOffice
+///   writes `date1904="false"` for it. Files written by IronCalc before the
+///   property existed used that system too.
+/// * Anything else is assumed to be the Excel 1900 system.
+fn date_system_for(date1904: bool, property: Option<&str>, application: &str) -> DateSystem {
+    if date1904 {
+        return DateSystem::Excel1904;
+    }
+    if let Some(system) = property.and_then(date_system_from_property_value) {
+        return system;
+    }
+    if application.starts_with("LibreOffice") || application.starts_with("IronCalc") {
+        DateSystem::IronCalc
+    } else {
+        DateSystem::Excel1900
+    }
+}
+
 fn load_xlsx_from_reader<R: Read + std::io::Seek>(
     name: String,
     reader: R,
@@ -119,12 +147,14 @@ fn load_xlsx_with_notes<R: Read + std::io::Seek>(
     // stored in x14 `extLst` extensions carry inline `<x14:dxf>` formats that we
     // append to `styles.dxfs`, referencing them back by index from the rule.
     let mut styles = load_styles(&mut archive, &theme)?;
+    let value_metadata = load_value_metadata(&mut archive, &rels);
     let mut worksheets = load_sheets(
         &mut archive,
         &rels,
         &workbook,
         &mut tables,
         &mut shared_strings,
+        &value_metadata,
         &theme,
         &mut styles.dxfs,
     )?;
@@ -163,9 +193,16 @@ fn load_xlsx_with_notes<R: Read + std::io::Seek>(
             }
         }
     };
-    let workbook = Workbook {
+    let date_system_property = load_date_system_property(&mut archive);
+    let date_system = date_system_for(
+        workbook.date1904,
+        date_system_property.as_deref(),
+        &metadata.application,
+    );
+    let mut workbook = Workbook {
         shared_strings: shared_strings.into_strings(),
         defined_names: workbook.defined_names,
+        named_functions: vec![],
         worksheets,
         styles,
         name,
@@ -174,12 +211,15 @@ fn load_xlsx_with_notes<R: Read + std::io::Seek>(
             locale: locale.to_string(),
             // The selected tab and cell of the file are ignored on import
             focus_on_open: None,
+            date_system,
         },
         metadata,
         tables,
         theme,
         media,
     };
+    // Excel stores named functions as defined names with a LAMBDA formula
+    workbook.lambda_defined_names_to_named_functions();
     Ok((workbook, notes))
 }
 

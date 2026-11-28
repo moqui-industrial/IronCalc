@@ -249,6 +249,7 @@ impl<'a> UserModel<'a> {
                     row,
                     count: _,
                     old_data,
+                    old_formulas,
                 } => {
                     needs_evaluation = true;
                     self.model
@@ -261,6 +262,7 @@ impl<'a> UserModel<'a> {
                         }
                         worksheet.sheet_data.set_row(r, row_data.data.clone());
                     }
+                    self.model.restore_displaced_formulas(old_formulas)?;
                 }
                 Diff::InsertColumns {
                     sheet,
@@ -275,6 +277,7 @@ impl<'a> UserModel<'a> {
                     column,
                     count: _,
                     old_data,
+                    old_formulas,
                 } => {
                     needs_evaluation = true;
                     self.model
@@ -292,6 +295,7 @@ impl<'a> UserModel<'a> {
                             worksheet.set_column_width_and_style(c, width, hidden, style)?;
                         }
                     }
+                    self.model.restore_displaced_formulas(old_formulas)?;
                 }
                 Diff::SetFrozenRowsCount {
                     sheet,
@@ -389,6 +393,17 @@ impl<'a> UserModel<'a> {
                         comment: old_comment.clone(),
                     })?;
                 }
+                Diff::CreateNamedFunction { function } => {
+                    self.model
+                        .delete_named_function(&function.name, function.scope)?;
+                }
+                Diff::DeleteNamedFunction { function } => {
+                    self.model.insert_named_function(*function.clone())?;
+                }
+                Diff::UpdateNamedFunction { old, new } => {
+                    self.model
+                        .replace_named_function(&new.name, new.scope, *old.clone(), true)?;
+                }
                 Diff::UpdateDefinedName {
                     name,
                     scope,
@@ -437,7 +452,11 @@ impl<'a> UserModel<'a> {
                         self.model.range_clear_all(&area)?;
                     }
                 }
-                Diff::DeleteSheet { sheet, old_data } => {
+                Diff::DeleteSheet {
+                    sheet,
+                    old_data,
+                    named_functions,
+                } => {
                     needs_evaluation = true;
                     let sheet_name = &old_data.name.clone();
                     let sheet_index = *sheet;
@@ -457,6 +476,11 @@ impl<'a> UserModel<'a> {
                     worksheet.color = old_data.color.clone();
                     worksheet.merged_cells = old_data.merged_cells.clone();
                     worksheet.shared_formulas = old_data.shared_formulas.clone();
+                    // The functions local to the sheet, with its sheet id
+                    self.model
+                        .workbook
+                        .named_functions
+                        .extend(named_functions.iter().cloned());
                     self.model.reset_parsed_structures();
 
                     self.set_selected_sheet(sheet_index)?;
@@ -547,6 +571,12 @@ impl<'a> UserModel<'a> {
                     new_value: _,
                 } => {
                     self.model.workbook.settings.focus_on_open = *old_value;
+                }
+                Diff::SetDateSystem {
+                    old_value,
+                    new_value: _,
+                } => {
+                    self.model.set_date_system(*old_value);
                 }
                 Diff::SetWorkbookName {
                     old_value,
@@ -816,6 +846,7 @@ impl<'a> UserModel<'a> {
                     row,
                     count,
                     old_data: _,
+                    old_formulas: _,
                 } => {
                     self.model.delete_rows(*sheet, *row, *count)?;
                     needs_evaluation = true;
@@ -833,6 +864,7 @@ impl<'a> UserModel<'a> {
                     column,
                     count,
                     old_data: _,
+                    old_formulas: _,
                 } => {
                     self.model.delete_columns(*sheet, *column, *count)?;
                     needs_evaluation = true;
@@ -847,7 +879,7 @@ impl<'a> UserModel<'a> {
                     new_value,
                     old_value: _,
                 } => self.model.set_frozen_columns(*sheet, *new_value)?,
-                Diff::DeleteSheet { sheet, old_data: _ } => {
+                Diff::DeleteSheet { sheet, .. } => {
                     self.model.delete_sheet(*sheet)?;
                     if *sheet > 0 {
                         self.set_selected_sheet(*sheet - 1)?;
@@ -926,6 +958,16 @@ impl<'a> UserModel<'a> {
                     old_hidden: _,
                     old_comment: _,
                 } => self.model.delete_defined_name(name, *scope)?,
+                Diff::CreateNamedFunction { function } => {
+                    self.model.insert_named_function(*function.clone())?
+                }
+                Diff::DeleteNamedFunction { function } => self
+                    .model
+                    .delete_named_function(&function.name, function.scope)?,
+                Diff::UpdateNamedFunction { old, new } => {
+                    self.model
+                        .replace_named_function(&old.name, old.scope, *new.clone(), true)?
+                }
                 Diff::UpdateDefinedName {
                     name,
                     scope,
@@ -1031,6 +1073,12 @@ impl<'a> UserModel<'a> {
                     new_value,
                 } => {
                     self.model.workbook.settings.focus_on_open = *new_value;
+                }
+                Diff::SetDateSystem {
+                    old_value: _,
+                    new_value,
+                } => {
+                    self.model.set_date_system(*new_value);
                 }
                 Diff::SetWorkbookName {
                     old_value: _,

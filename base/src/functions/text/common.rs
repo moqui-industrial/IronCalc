@@ -431,13 +431,14 @@ impl<'a> Model<'a> {
                     }
                 };
                 let locale = self.locale;
+                let date_system = self.date_system();
                 let mut output = Vec::with_capacity(arr.len());
                 for row in arr {
                     let mut data_row = Vec::with_capacity(row.len());
                     for node in row {
                         let out = match node {
                             ArrayNode::Number(f) => {
-                                let d = format_number(f, &format_code, locale);
+                                let d = format_number(f, &format_code, locale, date_system);
                                 if d.error.is_some() {
                                     ArrayNode::Error(Error::VALUE)
                                 } else {
@@ -445,7 +446,7 @@ impl<'a> Model<'a> {
                                 }
                             }
                             ArrayNode::Empty => {
-                                let d = format_number(0.0, &format_code, locale);
+                                let d = format_number(0.0, &format_code, locale, date_system);
                                 if d.error.is_some() {
                                     ArrayNode::Error(Error::VALUE)
                                 } else {
@@ -486,8 +487,8 @@ impl<'a> Model<'a> {
                         unreachable!()
                     }
                 };
-                let d = format_number(value, &format_code, self.locale);
-                if let Some(_e) = d.error {
+                let d = format_number(value, &format_code, self.locale, self.date_system());
+                if d.error.is_some() {
                     return CalcResult::Error {
                         error: Error::VALUE,
                         origin: cell,
@@ -1239,7 +1240,9 @@ impl<'a> Model<'a> {
         match self.evaluate_node_in_context(&args[0], cell) {
             CalcResult::String(text) => {
                 let currencies = vec!["$", "€"];
-                if let Ok((value, _)) = parse_formatted_number(&text, &currencies, self.locale) {
+                if let Ok((value, _)) =
+                    parse_formatted_number(&text, &currencies, self.locale, self.date_system())
+                {
                     return CalcResult::Number(value);
                 };
                 CalcResult::Error {

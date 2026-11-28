@@ -258,9 +258,12 @@
     "hide_name": "Ocultar este nombre",
     "hide_name_helper": "Los nombres ocultos siguen funcionando en las fórmulas, pero no aparecen en la lista de nombres.",
     "include_hidden": "Incluir nombres ocultos",
+    "kind_function": "Función",
+    "kind_range": "Rango",
     "new": "Añadir nuevo",
     "new_named_range": "Nuevo rango con nombre",
     "no_search_results": "Ningún rango con nombre coincide con tu búsqueda.",
+    "no_search_results_all": "Ningún nombre coincide con tu búsqueda.",
     "only_hidden_names": "Todos los rangos con nombre están ocultos. Elige 'Incluir nombres ocultos' en el menú de ámbito para verlos.",
     "range_name": "Nombre del rango",
     "refers_to": "Hace referencia a",
@@ -271,8 +274,44 @@
     "scope_label": "Ámbito",
     "search_placeholder": "Buscar...",
     "title": "Rangos con nombre",
+    "title_all": "Rangos y funciones con nombre",
     "use_selection": "Usar rango seleccionado",
     "workbook": "Libro"
+  },
+  "named_functions": {
+    "add_argument": "Añadir argumento",
+    "add_new_function": "Añadir una nueva función",
+    "apply": "Aplicar cambios",
+    "argument_description": "Descripción (opcional)",
+    "argument_description_placeholder": "¿Qué es este argumento?",
+    "argument_name": "Nombre",
+    "argument_name_placeholder": "p. ej. ingresos",
+    "argument_optional": "Opcional",
+    "argument_optional_forced": "Los argumentos que siguen a uno opcional también son opcionales",
+    "arguments": "Argumentos",
+    "cancel": "Cancelar",
+    "delete": "Eliminar función",
+    "delete_confirm": "Sí, eliminar",
+    "delete_consequence": "Las celdas que usan esta función mostrarán un error #¿NOMBRE?.",
+    "delete_message": "La función con nombre '{{name}}' se eliminará permanentemente.",
+    "delete_title": "¿Eliminar {{name}}?",
+    "description_helper": "Se muestra cuando alguien escribe esta función en una celda.",
+    "description_label": "Descripción (opcional)",
+    "duplicate": "Duplicar función",
+    "edit": "Editar función",
+    "edit_function": "Editar función con nombre",
+    "empty_message1": "Todavía no hay funciones con nombre.",
+    "enter_description": "¿Qué hace esta función?",
+    "enter_formula": "=(ingresos - coste) / ingresos",
+    "enter_function_name": "p. ej. BENEFICIO",
+    "formula": "Fórmula",
+    "function_name": "Nombre de la función",
+    "new_named_function": "Nueva función con nombre",
+    "no_search_results": "Ninguna función coincide con \"{{query}}\".",
+    "remove_argument": "Quitar argumento",
+    "scope_helper": "El ámbito de la función determina dónde está disponible.",
+    "title": "Funciones con nombre",
+    "used_in_cells": "Usada en {{count}} celdas"
   },
   "named_styles": {
     "accent_1": "Acento 1",
@@ -333,6 +372,23 @@
     "resize_drawer": "Cambiar tamaño del panel"
   },
   "settings": {
+    "date_system": {
+      "default": "Predeterminado",
+      "Excel1900": {
+        "description": "1 es el 1 de enero de 1900. Asume incorrectamente que 1900 fue un año bisiesto. El valor predeterminado de Excel.",
+        "label": "Excel 1900"
+      },
+      "Excel1904": {
+        "description": "1 es el 2 de enero de 1904. Lo usan los libros antiguos de Excel para Mac.",
+        "label": "Excel 1904"
+      },
+      "helper": "Un sistema de fechas especifica cómo un número de serie se corresponde con una fecha. Cambiarlo no convierte las fechas existentes.",
+      "IronCalc": {
+        "description": "1 es el 31 de diciembre de 1899. A partir del 61 coincide con Excel 1900. Se puede usar con números negativos.",
+        "label": "LibreOffice/IronCalc"
+      },
+      "title": "Sistema de fechas"
+    },
     "focus_on_open": {
       "cell_label": "Celda",
       "helper": "Elige la hoja y la celda en la que se abre este libro.",
@@ -418,6 +474,7 @@
     "decrease_font_size": "Disminuir tamaño de fuente",
     "download_png": "Descargar como PNG",
     "fill_color": "Color de relleno",
+    "focus_cell": "Celda de enfoque",
     "font_color": "Color de fuente",
     "font_size": "Tamaño de fuente",
     "format_menu": {
@@ -446,6 +503,7 @@
       "merge_down": "Combinar verticalmente",
       "unmerge": "Separar celdas"
     },
+    "named_functions": "Funciones con nombre",
     "named_styles": "Estilos de celda",
     "percentage": "Formato porcentaje",
     "redo": "Rehacer",

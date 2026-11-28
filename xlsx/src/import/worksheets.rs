@@ -32,6 +32,7 @@ use super::{
     sheet_data::{read_sheet_data, SheetDataXml},
     tables::load_table,
     util::{get_attribute, get_bool_false, get_color},
+    value_metadata::ValueMetadata,
 };
 
 pub(crate) struct Sheet {
@@ -44,6 +45,8 @@ pub(crate) struct Sheet {
 pub(crate) struct WorkbookXML {
     pub(crate) worksheets: Vec<Sheet>,
     pub(crate) defined_names: Vec<DefinedName>,
+    /// `workbookPr/@date1904`: the file uses the 1904 date system
+    pub(crate) date1904: bool,
 }
 
 pub(crate) struct Relationship {
@@ -471,7 +474,7 @@ pub(super) enum CellArrayKind {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn get_cell_from_excel(
     cell_value: Option<&str>,
-    value_metadata: Option<&str>,
+    metadata_error: Option<&str>,
     cell_type: &str,
     cell_style: i32,
     formula_index: i32,
@@ -523,14 +526,13 @@ pub(super) fn get_cell_from_excel(
                 }
             }
             "e" => {
-                // For compatibility reasons Excel does not put the value #SPILL! but adds it as a metadata
+                // For compatibility Excel writes errors like #SPILL! and #CALC! as #VALUE!,
+                // with the actual error in the value metadata (see `value_metadata.rs`).
                 // Older engines would just import #VALUE!
                 let mut error_name = cell_value.unwrap_or("#ERROR!");
-                if error_name == "#VALUE!" && value_metadata.is_some() {
-                    error_name = match value_metadata {
-                        Some("1") => "#CALC!",
-                        Some("2") => "#SPILL!",
-                        _ => error_name,
+                if error_name == "#VALUE!" {
+                    if let Some(name) = metadata_error {
+                        error_name = name;
                     }
                 }
                 if let Some(anchor) = anchor_cell {
@@ -616,14 +618,13 @@ pub(super) fn get_cell_from_excel(
             "b" => make_cell(FormulaValue::Boolean(cell_value == Some("1"))),
             "n" => make_cell(FormulaValue::Number(parse_cell_number(cell_value))),
             "e" => {
-                // For compatibility reasons Excel does not put the value #SPILL! but adds it as a metadata
+                // For compatibility Excel writes errors like #SPILL! and #CALC! as #VALUE!,
+                // with the actual error in the value metadata (see `value_metadata.rs`).
                 // Older engines would just import #VALUE!
                 let mut error_name = cell_value.unwrap_or("#ERROR!");
-                if error_name == "#VALUE!" && value_metadata.is_some() {
-                    error_name = match value_metadata {
-                        Some("1") => "#CALC!",
-                        Some("2") => "#SPILL!",
-                        _ => error_name,
+                if error_name == "#VALUE!" {
+                    if let Some(name) = metadata_error {
+                        error_name = name;
                     }
                 }
                 make_cell(FormulaValue::new_error(
@@ -920,6 +921,7 @@ pub(super) fn load_sheet<R: Read + std::io::Seek>(
     worksheets: &[String],
     tables: &HashMap<String, Table>,
     shared_strings: &mut SharedStringTable,
+    value_metadata: &ValueMetadata,
     defined_names: Vec<DefinedNameS>,
     theme: &Theme,
     dxfs: &mut Vec<Dxf>,
@@ -944,6 +946,7 @@ pub(super) fn load_sheet<R: Read + std::io::Seek>(
         sheet_name,
         &mut parser,
         shared_strings,
+        value_metadata,
     )?;
     let ws = &worksheet;
 
@@ -1002,19 +1005,35 @@ pub(super) fn load_sheet<R: Read + std::io::Seek>(
     })
 }
 
+/// The relationship a `<sheet>` points at through its `r:id`. The standard says it
+/// shall reference the worksheet part, so an empty or unknown id is an error.
+fn sheet_relationship<'a>(
+    rels: &'a HashMap<String, Relationship>,
+    sheet_name: &str,
+    rel_id: &str,
+) -> Result<&'a Relationship, XlsxError> {
+    rels.get(rel_id).ok_or_else(|| {
+        XlsxError::Xml(format!(
+            "Sheet \"{sheet_name}\" points at no relationship (r:id=\"{rel_id}\")"
+        ))
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn load_sheets<R: Read + std::io::Seek>(
     archive: &mut zip::read::ZipArchive<R>,
     rels: &HashMap<String, Relationship>,
     workbook: &WorkbookXML,
     tables: &mut HashMap<String, Table>,
     shared_strings: &mut SharedStringTable,
+    value_metadata: &ValueMetadata,
     theme: &Theme,
     dxfs: &mut Vec<Dxf>,
 ) -> Result<Vec<Worksheet>, XlsxError> {
     // load comments, tables and hyperlink relationships
     let mut sheet_rels = HashMap::new();
     for sheet in &workbook.worksheets {
-        let rel = &rels[&sheet.id];
+        let rel = sheet_relationship(rels, &sheet.name, &sheet.id)?;
         if rel.rel_type.ends_with("worksheet") {
             let path = &rel.target;
             let path = if let Some(p) = path.strip_prefix('/') {
@@ -1039,7 +1058,7 @@ pub(super) fn load_sheets<R: Read + std::io::Seek>(
         let sheet_name = &sheet.name;
         let rel_id = &sheet.id;
         let state = &sheet.state;
-        let rel = &rels[rel_id];
+        let rel = sheet_relationship(rels, sheet_name, rel_id)?;
         if rel.rel_type.ends_with("worksheet") {
             let path = &rel.target;
             let path = if let Some(p) = path.strip_prefix('/') {
@@ -1064,6 +1083,7 @@ pub(super) fn load_sheets<R: Read + std::io::Seek>(
                 worksheets,
                 tables,
                 shared_strings,
+                value_metadata,
                 defined_names.clone(),
                 theme,
                 dxfs,

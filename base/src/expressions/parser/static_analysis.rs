@@ -61,8 +61,44 @@ fn is_range_reference(s: &str) -> bool {
 ///  * A:A => @A:A
 ///  * SIN(A1:D1) => SIN(@A1:D1)
 ///
+/// A value that is known to be an array of more than one element, in a place
+/// that expects a scalar, is collapsed too: a legacy formula shows the top left
+/// element of an array.
+///  * CHAR({65,66,67}) => @CHAR({65,66,67})
+///  * {1,2}+1 => @{1,2}+1
+///
+/// Arrays in the scalar arguments of a function are left alone: legacy Excel
+/// evaluates the function element by element (`SUM(ABS({-1,-2}))` is 3).
+///
 /// Assumes formula return a scalar
 pub fn add_implicit_intersection(node: &mut Node, add: bool) {
+    // Ranges inside are intersected first, so that `A1:A3+{1,2}` intersects
+    // `A1:A3` with the row, as legacy Excel does.
+    add_implicit_intersection_to_ranges(node, add);
+    if !add || matches!(node, Node::ImplicitIntersection { .. }) {
+        return;
+    }
+    // Like ranges, LET and LAMBDA never get an automatic intersection.
+    if matches!(
+        node,
+        Node::FunctionKind {
+            kind: Function::Let | Function::Lambda,
+            ..
+        }
+    ) {
+        return;
+    }
+    if let StaticResult::Array(rows, columns) = run_static_analysis_on_node(node) {
+        if rows * columns > 1 {
+            *node = Node::ImplicitIntersection {
+                automatic: true,
+                child: Box::new(node.clone()),
+            };
+        }
+    }
+}
+
+fn add_implicit_intersection_to_ranges(node: &mut Node, add: bool) {
     match node {
         Node::BooleanKind(_)
         | Node::NumberKind(_)
@@ -85,8 +121,15 @@ pub fn add_implicit_intersection(node: &mut Node, add: bool) {
                 *node = new_node
             }
         }
-        Node::SpillRangeOperator { child } => {
-            add_implicit_intersection(child, add);
+        // A spill reference (A1#) is a range: in a scalar context it is
+        // intersected with the formula's row/column, like A1:A3.
+        Node::SpillRangeOperator { .. } => {
+            if add {
+                *node = Node::ImplicitIntersection {
+                    automatic: true,
+                    child: Box::new(node.clone()),
+                };
+            }
         }
         Node::RangeKind {
             row1,
@@ -358,8 +401,21 @@ pub(crate) fn run_static_analysis_on_node(node: &Node) -> StaticResult {
             column1,
             row2,
             column2,
+            absolute_row1,
+            absolute_column1,
+            absolute_row2,
+            absolute_column2,
             ..
-        } => StaticResult::Range(row2 - row1, column2 - column1),
+        } => {
+            // A relative end is stored as an offset from the formula's cell and an
+            // absolute end as a position, so when the two ends differ the size of
+            // `$B$1:B3` depends on the cell the formula is in.
+            if absolute_row1 != absolute_row2 || absolute_column1 != absolute_column2 {
+                StaticResult::Unknown
+            } else {
+                StaticResult::Range(row2 - row1, column2 - column1)
+            }
+        }
         Node::OpRangeKind { .. } => {
             // TODO: We could do a bit better here
             StaticResult::Unknown
@@ -1740,19 +1796,19 @@ fn static_analysis_on_function(kind: &Function, args: &[Node]) -> StaticResult {
         Function::Tan => scalar_arguments(args),
         Function::Tanh => scalar_arguments(args),
         Function::ErrorType => not_implemented(args),
-        Function::Isblank => not_implemented(args),
-        Function::Iserr => not_implemented(args),
-        Function::Iserror => not_implemented(args),
+        Function::Isblank => scalar_arguments(args),
+        Function::Iserr => scalar_arguments(args),
+        Function::Iserror => scalar_arguments(args),
         Function::Iseven => not_implemented(args),
-        Function::Isformula => not_implemented(args),
-        Function::Islogical => not_implemented(args),
-        Function::Isna => not_implemented(args),
-        Function::Isnontext => not_implemented(args),
-        Function::Isnumber => not_implemented(args),
+        Function::Isformula => scalar_arguments(args),
+        Function::Islogical => scalar_arguments(args),
+        Function::Isna => scalar_arguments(args),
+        Function::Isnontext => scalar_arguments(args),
+        Function::Isnumber => scalar_arguments(args),
         Function::Isodd => not_implemented(args),
         Function::Isomitted => not_implemented(args),
         Function::Isref => not_implemented(args),
-        Function::Istext => not_implemented(args),
+        Function::Istext => scalar_arguments(args),
         Function::Na => StaticResult::Scalar,
         Function::Sheet => StaticResult::Scalar,
         Function::Type => not_implemented(args),
@@ -2002,7 +2058,7 @@ fn static_analysis_on_function(kind: &Function, args: &[Node]) -> StaticResult {
         Function::Rand => not_implemented(args),
         Function::Randbetween => scalar_arguments(args),
         Function::Eomonth => scalar_arguments(args),
-        Function::Formulatext => not_implemented(args),
+        Function::Formulatext => scalar_arguments(args),
         Function::Geomean => not_implemented(args),
         Function::Networkdays => not_implemented(args),
         Function::NetworkdaysIntl => not_implemented(args),

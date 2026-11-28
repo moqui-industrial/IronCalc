@@ -82,6 +82,29 @@ pub(crate) fn array_node_to_string(node: &ArrayNode) -> Result<String, Error> {
 }
 
 impl<'a> Model<'a> {
+    /// The element that what a LAMBDA gives becomes in the array built by
+    /// BYROW, BYCOL, MAP, MAKEARRAY or SCAN. A single value is that value,
+    /// also as a 1x1 array or a reference to a single cell (`CHAR(r)` for a
+    /// row `r` of one element is a 1x1 array). Anything larger, or a LAMBDA,
+    /// cannot be one element: `#CALC!`.
+    pub(crate) fn lambda_result_to_array_node(&mut self, result: CalcResult) -> ArrayNode {
+        match result {
+            CalcResult::Array(array) => match array.as_slice() {
+                [row] if row.len() == 1 => row[0].clone(),
+                _ => ArrayNode::Error(Error::CALC),
+            },
+            CalcResult::Range { left, right } => {
+                if left == right {
+                    calc_result_to_array_node(self.evaluate_cell(left))
+                } else {
+                    ArrayNode::Error(Error::CALC)
+                }
+            }
+            CalcResult::Lambda(_) => ArrayNode::Error(Error::CALC),
+            other => calc_result_to_array_node(other),
+        }
+    }
+
     pub(crate) fn cast_number(&self, s: &str) -> Option<f64> {
         match parse_finite_number(s.trim()) {
             Some(f) => Some(f),
@@ -92,7 +115,8 @@ impl<'a> Model<'a> {
                     currencies.push(currency);
                 }
                 // Try to parse as a formatted number (e.g., dates, currencies, percentages)
-                if let Ok((v, _number_format)) = parse_formatted_number(s, &currencies, self.locale)
+                if let Ok((v, _number_format)) =
+                    parse_formatted_number(s, &currencies, self.locale, self.date_system())
                 {
                     return Some(v);
                 }
@@ -466,12 +490,7 @@ impl<'a> Model<'a> {
     ) -> Result<bool, CalcResult> {
         let result = self.dereference(result, cell);
         match result {
-            CalcResult::Number(f) => {
-                if f == 0.0 {
-                    return Ok(false);
-                }
-                Ok(true)
-            }
+            CalcResult::Number(f) => Ok(f != 0.0),
             CalcResult::String(s) => {
                 if s.to_lowercase() == *"true" {
                     return Ok(true);

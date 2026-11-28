@@ -258,9 +258,12 @@
     "hide_name": "Hide this name",
     "hide_name_helper": "Hidden names still work in formulas but don't appear in the names list.",
     "include_hidden": "Include hidden names",
+    "kind_function": "Function",
+    "kind_range": "Range",
     "new": "Add new",
     "new_named_range": "New Named Range",
     "no_search_results": "No named ranges match your search.",
+    "no_search_results_all": "No names match your search.",
     "only_hidden_names": "All named ranges are hidden. Choose 'Include hidden names' in the scope menu to see them.",
     "range_name": "Range name",
     "refers_to": "Refers to",
@@ -271,8 +274,44 @@
     "scope_label": "Scope",
     "search_placeholder": "Search...",
     "title": "Named Ranges",
+    "title_all": "Named ranges and functions",
     "use_selection": "Use selected range",
     "workbook": "Workbook"
+  },
+  "named_functions": {
+    "add_argument": "Add argument",
+    "add_new_function": "Add a new function",
+    "apply": "Apply changes",
+    "argument_description": "Description (optional)",
+    "argument_description_placeholder": "What is this argument?",
+    "argument_name": "Name",
+    "argument_name_placeholder": "e.g. revenue",
+    "argument_optional": "Optional",
+    "argument_optional_forced": "Arguments after an optional one are optional too",
+    "arguments": "Arguments",
+    "cancel": "Cancel",
+    "delete": "Delete function",
+    "delete_confirm": "Yes, delete",
+    "delete_consequence": "Cells that use this function will show a #NAME? error.",
+    "delete_message": "The named function '{{name}}' will be permanently deleted.",
+    "delete_title": "Delete {{name}}?",
+    "description_helper": "Shown when someone types this function in a cell.",
+    "description_label": "Description (optional)",
+    "duplicate": "Duplicate function",
+    "edit": "Edit function",
+    "edit_function": "Edit named function",
+    "empty_message1": "No named functions added yet.",
+    "enter_description": "What does this function do?",
+    "enter_formula": "=(revenue - cost) / revenue",
+    "enter_function_name": "e.g. PROFIT",
+    "formula": "Formula",
+    "function_name": "Function name",
+    "new_named_function": "New named function",
+    "no_search_results": "No functions match \"{{query}}\".",
+    "remove_argument": "Remove argument",
+    "scope_helper": "The scope of the function determines where it is available.",
+    "title": "Named Functions",
+    "used_in_cells": "Used in {{count}} cells"
   },
   "named_styles": {
     "accent_1": "Accent 1",
@@ -333,6 +372,23 @@
     "resize_drawer": "Resize drawer"
   },
   "settings": {
+    "date_system": {
+      "default": "Default",
+      "Excel1900": {
+        "description": "1 is January 1, 1900. Assumes incorrectly that 1900 was a leap year. Excel's default.",
+        "label": "Excel 1900"
+      },
+      "Excel1904": {
+        "description": "1 is January 2, 1904. Used by older Excel for Mac workbooks.",
+        "label": "Excel 1904"
+      },
+      "helper": "A date system specifies how a serial number relates to a date. Changing it does not convert existing dates.",
+      "IronCalc": {
+        "description": "1 is December 31, 1899. From 61 onward it coincides with Excel 1900. You can use it with negative numbers.",
+        "label": "LibreOffice/IronCalc"
+      },
+      "title": "Date system"
+    },
     "focus_on_open": {
       "cell_label": "Cell",
       "helper": "Choose the sheet and cell this workbook opens on.",
@@ -418,6 +474,7 @@
     "decrease_font_size": "Decrease font size",
     "download_png": "Download as PNG",
     "fill_color": "Fill color",
+    "focus_cell": "Focus cell",
     "font_color": "Font color",
     "font_size": "Font size",
     "format_menu": {
@@ -446,6 +503,7 @@
       "merge_down": "Merge down",
       "unmerge": "Unmerge cells"
     },
+    "named_functions": "Named functions",
     "named_styles": "Cell styles",
     "percentage": "Format as percentage",
     "redo": "Redo",

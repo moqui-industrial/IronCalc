@@ -25,6 +25,7 @@
 /* Content */
 .ic-settings-content {
   flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   font-size: 12px;
@@ -123,8 +124,38 @@
   color: var(--palette-grey-500);
 }
 
+.ic-settings-badge {
+  display: inline-block;
+  vertical-align: top;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 16px;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 16px;
+  color: var(--palette-grey-600);
+  background-color: var(--palette-grey-100);
+}
+
 .ic-settings-fields {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+/* A section that is a group of radio buttons */
+.ic-settings-fieldset {
+  margin: 0;
+  min-width: 0;
+  /* Undo the browser's fieldset frame; the section keeps its bottom border */
+  border: none;
+  border-bottom: 1px solid var(--palette-grey-300);
+}
+
+/* A floated legend is laid out as an ordinary child, inside the padding,
+   instead of on the (removed) top border */
+.ic-settings-fieldset > legend {
+  float: left;
+  width: 100%;
+  padding: 0;
 }

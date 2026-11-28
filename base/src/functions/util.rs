@@ -8,18 +8,19 @@ use crate::{
     formatter::format::parse_date,
     locale::Locale,
     number_format::to_excel_precision,
+    types::DateSystem,
 };
 
 /// If `s` looks like a date literal in the given locale, return its Excel
 /// serial number as `f64`. Pure numeric strings are rejected here because the
 /// numeric branch in `build_criteria` handles them already, and date parsing
 /// must not shadow the simpler number path.
-fn parse_date_criterion(s: &str, locale: &Locale) -> Option<f64> {
+fn parse_date_criterion(s: &str, locale: &Locale, date_system: DateSystem) -> Option<f64> {
     let trimmed = s.trim();
     if trimmed.is_empty() || parse_finite_number(trimmed).is_some() {
         return None;
     }
-    parse_date(trimmed, locale)
+    parse_date(trimmed, locale, date_system)
         .ok()
         .map(|(serial, _)| serial as f64)
 }
@@ -43,10 +44,7 @@ fn error_sort_rank(e: &Error) -> u8 {
 pub(crate) fn values_are_equal(left: &CalcResult, right: &CalcResult) -> bool {
     match (left, right) {
         (CalcResult::Number(value1), CalcResult::Number(value2)) => {
-            if (value2 - value1).abs() < f64::EPSILON {
-                return true;
-            }
-            false
+            (value2 - value1).abs() < f64::EPSILON
         }
         (CalcResult::String(value1), CalcResult::String(value2)) => {
             let value1 = value1.to_uppercase();
@@ -185,12 +183,7 @@ pub(crate) fn from_wildcard_to_regex(
 // In the rest of the cases calc_result needs to be a number (cannot be the string "23", for instance)
 fn result_is_equal_to_number(calc_result: &CalcResult, target: f64) -> bool {
     match calc_result {
-        CalcResult::Number(f) => {
-            if (f - target).abs() < f64::EPSILON {
-                return true;
-            }
-            false
-        }
+        CalcResult::Number(f) => (f - target).abs() < f64::EPSILON,
         CalcResult::String(s) => {
             if let Some(f) = parse_finite_number(s) {
                 if (f - target).abs() < f64::EPSILON {
@@ -234,12 +227,7 @@ fn result_is_greater_or_equal_than_number(calc_result: &CalcResult, target: f64)
 
 fn result_is_not_equal_to_number(calc_result: &CalcResult, target: f64) -> bool {
     match calc_result {
-        CalcResult::Number(f) => {
-            if (f - target).abs() > f64::EPSILON {
-                return true;
-            }
-            false
-        }
+        CalcResult::Number(f) => (f - target).abs() > f64::EPSILON,
         _ => true,
     }
 }
@@ -276,12 +264,7 @@ pub(crate) fn result_matches_regex(calc_result: &CalcResult, reg: &regex::Regex)
 
 fn result_is_equal_to_string(calc_result: &CalcResult, target: &str) -> bool {
     match calc_result {
-        CalcResult::String(s) => {
-            if target == s.to_lowercase() {
-                return true;
-            }
-            false
-        }
+        CalcResult::String(s) => target == s.to_lowercase(),
         CalcResult::EmptyCell => target.is_empty(),
         _ => false,
     }
@@ -289,12 +272,7 @@ fn result_is_equal_to_string(calc_result: &CalcResult, target: &str) -> bool {
 
 fn result_is_not_equal_to_string(calc_result: &CalcResult, target: &str) -> bool {
     match calc_result {
-        CalcResult::String(s) => {
-            if target != s.to_lowercase() {
-                return true;
-            }
-            false
-        }
+        CalcResult::String(s) => target != s.to_lowercase(),
         _ => false,
     }
 }
@@ -380,6 +358,7 @@ fn result_is_equal_to_empty(calc_result: &CalcResult) -> bool {
 pub(crate) fn build_criteria<'a>(
     value: &'a CalcResult,
     locale: &'a Locale,
+    date_system: DateSystem,
 ) -> Box<dyn Fn(&CalcResult) -> bool + 'a> {
     match value {
         CalcResult::String(s) => {
@@ -389,7 +368,7 @@ pub(crate) fn build_criteria<'a>(
                     Box::new(move |x| result_is_less_or_equal_than_number(x, f))
                 } else if v.is_empty() {
                     Box::new(move |_x| false)
-                } else if let Some(f) = parse_date_criterion(v, locale) {
+                } else if let Some(f) = parse_date_criterion(v, locale, date_system) {
                     Box::new(move |x| result_is_less_or_equal_than_number(x, f))
                 } else {
                     Box::new(move |x| result_is_less_or_equal_than_string(x, &v.to_lowercase()))
@@ -400,7 +379,7 @@ pub(crate) fn build_criteria<'a>(
                     Box::new(move |x| result_is_greater_or_equal_than_number(x, f))
                 } else if v.is_empty() {
                     Box::new(move |_x| false)
-                } else if let Some(f) = parse_date_criterion(v, locale) {
+                } else if let Some(f) = parse_date_criterion(v, locale, date_system) {
                     Box::new(move |x| result_is_greater_or_equal_than_number(x, f))
                 } else {
                     Box::new(move |x| result_is_greater_or_equal_than_string(x, &v.to_lowercase()))
@@ -420,7 +399,7 @@ pub(crate) fn build_criteria<'a>(
                     }
                 } else if v.is_empty() {
                     Box::new(result_is_not_equal_to_empty)
-                } else if let Some(f) = parse_date_criterion(v, locale) {
+                } else if let Some(f) = parse_date_criterion(v, locale, date_system) {
                     Box::new(move |x| result_is_not_equal_to_number(x, f))
                 } else {
                     Box::new(move |x| result_is_not_equal_to_string(x, &v.to_lowercase()))
@@ -431,7 +410,7 @@ pub(crate) fn build_criteria<'a>(
                     Box::new(move |x| result_is_less_than_number(x, f))
                 } else if v.is_empty() {
                     Box::new(move |_x| false)
-                } else if let Some(f) = parse_date_criterion(v, locale) {
+                } else if let Some(f) = parse_date_criterion(v, locale, date_system) {
                     Box::new(move |x| result_is_less_than_number(x, f))
                 } else {
                     Box::new(move |x| result_is_less_than_string(x, &v.to_lowercase()))
@@ -442,7 +421,7 @@ pub(crate) fn build_criteria<'a>(
                     Box::new(move |x| result_is_greater_than_number(x, f))
                 } else if v.is_empty() {
                     Box::new(move |_x| false)
-                } else if let Some(f) = parse_date_criterion(v, locale) {
+                } else if let Some(f) = parse_date_criterion(v, locale, date_system) {
                     Box::new(move |x| result_is_greater_than_number(x, f))
                 } else {
                     Box::new(move |x| result_is_greater_than_string(x, &v.to_lowercase()))
@@ -465,7 +444,7 @@ pub(crate) fn build_criteria<'a>(
                     } else {
                         Box::new(move |_| false)
                     }
-                } else if let Some(f) = parse_date_criterion(v, locale) {
+                } else if let Some(f) = parse_date_criterion(v, locale, date_system) {
                     Box::new(move |x| result_is_equal_to_number(x, f))
                 } else {
                     Box::new(move |x| result_is_equal_to_string(x, &v.to_lowercase()))

@@ -289,6 +289,47 @@ test('Cell link label and style are one undo step', () => {
     assert.strictEqual(model.getCellLink(0, 2, 2).target, "https://www.ironcalc.com/");
 });
 
+test('Named functions', () => {
+    let model = new Model('Workbook1', 'en', 'UTC', 'en');
+    model.newNamedFunction({
+        name: "PROFIT",
+        formula: "(revenue - cost) / revenue",
+        parameters: [{ name: "revenue", description: "Total revenue" }, { name: "cost" }],
+        description: "Profit margin",
+    });
+    model.setUserInput(0, 1, 1, "=PROFIT(200, 50)");
+    assert.strictEqual(model.getFormattedCellValue(0, 1, 1), "0.75");
+    const functions = model.getNamedFunctionList();
+    assert.strictEqual(functions.length, 1);
+    assert.strictEqual(functions[0].name, "PROFIT");
+    assert.strictEqual(functions[0].formula, "(revenue-cost)/revenue");
+    assert.deepStrictEqual(functions[0].parameters, [
+        { name: "revenue", description: "Total revenue", optional: false },
+        { name: "cost", description: "", optional: false },
+    ]);
+    assert.strictEqual(model.namedFunctionUsageCount("PROFIT", undefined), 1);
+
+    const check = model.checkNamedFunction({ name: "profit", formula: "revenue - price", parameters: [{ name: "revenue" }] });
+    assert.strictEqual(check.name, "A function or defined name called PROFIT already exists.");
+    assert.deepStrictEqual(check.formula, ['"price" isn\'t an argument. Add it above or check the spelling.']);
+    const ok = model.checkNamedFunction({ name: "profit", formula: "revenue", parameters: [{ name: "revenue" }] }, "PROFIT", undefined);
+    assert.strictEqual(ok.name, undefined);
+
+    model.updateNamedFunction("PROFIT", undefined, { name: "MARGIN", formula: "(revenue - cost) / revenue", parameters: [{ name: "revenue" }, { name: "cost" }] });
+    assert.strictEqual(model.getCellContent(0, 1, 1), "=MARGIN(200,50)");
+    model.undo();
+    assert.strictEqual(model.getCellContent(0, 1, 1), "=PROFIT(200,50)");
+    assert.strictEqual(model.getNamedFunctionList()[0].hidden, false);
+    model.deleteNamedFunction("PROFIT", undefined);
+    assert.strictEqual(model.getFormattedCellValue(0, 1, 1), "#NAME?");
+
+    // A hidden function is called like any other
+    model.newNamedFunction({ name: "TWICE", formula: "2*x", parameters: [{ name: "x" }], hidden: true });
+    model.setUserInput(0, 2, 1, "=TWICE(21)");
+    assert.strictEqual(model.getFormattedCellValue(0, 2, 1), "42");
+    assert.strictEqual(model.getNamedFunctionList()[0].hidden, true);
+});
+
 test('Merged cells', () => {
     const model = new Model('Workbook1', 'en', 'UTC', 'en');
     model.setUserInput(0, 2, 2, "5");
@@ -388,6 +429,32 @@ test('Cells block', () => {
 
     assert.throws(() => model.getCellsBlock(0, 1, 1, 0, 1));
     assert.throws(() => model.getCellsBlock(3, 1, 1, 1, 1));
+});
+
+test('date system', () => {
+    const model = new Model('Workbook1', 'en', 'UTC', 'en');
+    assert.strictEqual(model.getDateSystem(), 'IronCalc');
+    model.setUserInput(0, 1, 1, '=YEAR(0)');
+    model.evaluate();
+    assert.strictEqual(model.getFormattedCellValue(0, 1, 1), '1899');
+
+    // The values do not change, their meaning does
+    model.setDateSystem('Excel1904');
+    assert.strictEqual(model.getDateSystem(), 'Excel1904');
+    assert.strictEqual(model.getFormattedCellValue(0, 1, 1), '1904');
+
+    model.undo();
+    assert.strictEqual(model.getDateSystem(), 'IronCalc');
+    assert.strictEqual(model.getFormattedCellValue(0, 1, 1), '1899');
+    model.redo();
+    assert.strictEqual(model.getDateSystem(), 'Excel1904');
+
+    assert.throws(() => model.setDateSystem('Excel2000'));
+    assert.strictEqual(model.getDateSystem(), 'Excel1904');
+
+    // It is saved with the workbook
+    const model2 = Model.fromBytes(model.toBytes(), 'en');
+    assert.strictEqual(model2.getDateSystem(), 'Excel1904');
 });
 
 test('focus on open', () => {

@@ -361,7 +361,11 @@ impl<'a> Model<'a> {
         let mut result = 0.0;
         for arg in args {
             match self.evaluate_node_in_context(arg, cell) {
-                CalcResult::EmptyCell | CalcResult::EmptyArg => {}
+                // An omitted argument (COUNTA(1,)) counts. An empty cell does not.
+                CalcResult::EmptyArg => {
+                    result += 1.0;
+                }
+                CalcResult::EmptyCell => {}
                 CalcResult::Range { left, right } => {
                     if left.sheet != right.sheet {
                         return CalcResult::new_error(
@@ -734,11 +738,11 @@ impl<'a> Model<'a> {
         }
 
         let n = values.len();
-        if n < 2 {
+        if n < 3 {
             return CalcResult::Error {
                 error: Error::DIV,
                 origin: cell,
-                message: "SKEW.P requires at least 2 data points".to_string(),
+                message: "SKEW.P requires at least 3 data points".to_string(),
             };
         }
 

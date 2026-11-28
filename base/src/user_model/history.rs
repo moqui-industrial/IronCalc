@@ -3,10 +3,12 @@ use std::collections::HashMap;
 use bitcode::{Decode, Encode};
 
 use crate::{
+    actions::DisplacedFormula,
     cf_types::CfRule,
+    model::NamedFunctionEntry,
     types::{
-        Cell, Col, Color, FocusOnOpen, Link, MergedCell, Row, SheetState, Style, StyleIncludes,
-        Theme, Worksheet,
+        Cell, Col, Color, DateSystem, FocusOnOpen, Link, MergedCell, NamedFunction, Row,
+        SheetState, Style, StyleIncludes, Theme, Worksheet,
     },
 };
 
@@ -137,6 +139,8 @@ pub(crate) enum Diff {
         row: i32,
         count: i32,
         old_data: Vec<RowData>,
+        /// Formulas elsewhere in the workbook that the delete rewrote
+        old_formulas: Vec<DisplacedFormula>,
     },
     InsertColumns {
         sheet: u32,
@@ -148,10 +152,14 @@ pub(crate) enum Diff {
         column: i32,
         count: i32,
         old_data: Vec<ColumnData>,
+        /// Formulas elsewhere in the workbook that the delete rewrote
+        old_formulas: Vec<DisplacedFormula>,
     },
     DeleteSheet {
         sheet: u32,
         old_data: Box<Worksheet>,
+        /// The named functions local to the sheet, deleted with it
+        named_functions: Vec<NamedFunction>,
     },
     SetFrozenRowsCount {
         sheet: u32,
@@ -217,6 +225,17 @@ pub(crate) enum Diff {
         old_hidden: bool,
         old_comment: String,
     },
+    /// A named function, with its body in the internal (English) form
+    CreateNamedFunction {
+        function: Box<NamedFunctionEntry>,
+    },
+    DeleteNamedFunction {
+        function: Box<NamedFunctionEntry>,
+    },
+    UpdateNamedFunction {
+        old: Box<NamedFunctionEntry>,
+        new: Box<NamedFunctionEntry>,
+    },
     UpdateDefinedName {
         name: String,
         scope: Option<u32>,
@@ -256,6 +275,10 @@ pub(crate) enum Diff {
     SetFocusOnOpen {
         old_value: Option<FocusOnOpen>,
         new_value: Option<FocusOnOpen>,
+    },
+    SetDateSystem {
+        old_value: DateSystem,
+        new_value: DateSystem,
     },
     // Named style diffs
     CreateNamedStyle {

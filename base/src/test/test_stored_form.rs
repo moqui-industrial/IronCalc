@@ -10,6 +10,10 @@ use crate::Model;
 /// frozen rows, a column width and a row height.
 const STORED_V0: &[u8] = include_bytes!("stored/workbook_v0.bin");
 
+/// The workbook of version 0 stored by the model of version 2, with a chart
+/// on the first sheet and an image on the second.
+const STORED_V2: &[u8] = include_bytes!("stored/workbook_v2.bin");
+
 fn check(model: &mut Model) {
     model.evaluate();
     assert_eq!(model._get_text("Sheet1!A3"), *"Item 3");
@@ -33,7 +37,7 @@ fn a_workbook_stored_before_versions_is_read() {
     // Stored again, it has a version, and reads the same
     let bytes = model.to_bytes();
     assert!(bytes.starts_with(b"\0ICW"));
-    assert_eq!(&bytes[4..6], &2u16.to_le_bytes());
+    assert_eq!(&bytes[4..6], &3u16.to_le_bytes());
     let mut again = Model::from_bytes(&bytes, "en").unwrap();
     check(&mut again);
     assert_eq!(again.to_bytes(), bytes);
@@ -53,6 +57,31 @@ fn a_workbook_of_version_1_is_read() {
         .worksheets
         .iter()
         .all(|w| w.drawings.is_empty()));
+}
+
+#[test]
+fn a_workbook_of_version_2_is_read() {
+    assert_eq!(&STORED_V2[4..6], &2u16.to_le_bytes());
+    let mut model = Model::from_bytes(STORED_V2, "en").unwrap();
+    check(&mut model);
+    assert_eq!(model.get_drawings(0).unwrap()[0].name, "Chart 1");
+    assert_eq!(model.get_drawings(1).unwrap()[0].description, "logo");
+    assert_eq!(model.workbook.media.len(), 1);
+    assert_eq!(
+        model.workbook.settings.date_system,
+        crate::types::DateSystem::IronCalc
+    );
+    assert!(model.workbook.named_functions.is_empty());
+    // Stored again it is version 3, and reads the same
+    let bytes = model.to_bytes();
+    assert_eq!(&bytes[4..6], &3u16.to_le_bytes());
+    let mut again = Model::from_bytes(&bytes, "en").unwrap();
+    check(&mut again);
+    assert_eq!(
+        again.get_drawings(0).unwrap(),
+        model.get_drawings(0).unwrap()
+    );
+    assert_eq!(again.to_bytes(), bytes);
 }
 
 #[test]

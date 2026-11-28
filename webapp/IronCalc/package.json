@@ -19,7 +19,7 @@
     "./style.css": "./dist/ironcalc.css"
   },
   "scripts": {
-    "build": "vite build && tsc -p tsconfig.json",
+    "build": "vite build && rolldown -c rolldown.dts.config.ts",
     "check": "biome check ./src ./tests .storybook/ *.ts *.json && npm run lint:i18n",
     "typecheck": "tsc -p tsconfig.test.json",
     "check-write": "biome check --write ./src ./tests .storybook/ *.ts *.json",
@@ -43,10 +43,11 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.0.1",
     "i18next": "^26.3.1",
-    "lucide-react": "^1.49.0",
+    "lucide-react": "^1.75.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
     "react-i18next": "^17.0.15",
+    "rolldown-plugin-dts": "0.29.0",
     "storybook": "^10.6.1",
     "ts-node": "^10.9.2",
     "typescript": "7.0.2",
@@ -56,7 +57,7 @@
   },
   "peerDependencies": {
     "i18next": "^26.4.2",
-    "lucide-react": "^1.49.0",
+    "lucide-react": "^1.75.0",
     "react": "^18 || ^19",
     "react-dom": "^18 || ^19",
     "react-i18next": "^17.0.15"

@@ -1,12 +1,19 @@
 """Type stubs for the ironcalc native extension.
 
+# How the date serial numbers of a workbook map to calendar days:
+# "IronCalc" (serial 0 is 1899-12-30, negative serials are earlier dates, the default),
+# "Excel1900" (Excel's default, serial 1 is 1900-01-01 and 60 is its 29 February 1900)
+# or "Excel1904" (serial 0 is 1904-01-01)
+DateSystem = Literal["IronCalc", "Excel1900", "Excel1904"]
+
+
 Complex values (styles, conditional formatting rules, themes, ...) cross the
 Rust/Python boundary as plain dictionaries with the same shapes used by the
 IronCalc wasm bindings. The TypedDicts below describe the most common ones.
 """
 
 from enum import Enum
-from typing import Any, TypedDict
+from typing import Any, TypedDict, Literal
 
 __version__: str
 
@@ -75,6 +82,30 @@ class DefinedNameDict(TypedDict):
     formula: str
     hidden: bool
     comment: str
+
+class NamedFunctionParameterDict(TypedDict):
+    name: str
+    description: str
+    optional: bool
+
+class NamedFunctionParameterInput(TypedDict, total=False):
+    name: str
+    description: str
+    optional: bool
+
+class NamedFunctionDict(TypedDict):
+    name: str
+    scope: int | None
+    hidden: bool
+    description: str
+    parameters: list[NamedFunctionParameterDict]
+    formula: str
+
+class NamedFunctionCheckDict(TypedDict):
+    name: str | None
+    parameters: list[str | None]
+    formula: list[str]
+    warnings: list[str]
 
 class SheetPropertiesDict(TypedDict, total=False):
     name: str
@@ -299,6 +330,41 @@ class Model:
     ) -> None: ...
     def delete_defined_name(self, name: str, scope: int | None) -> None: ...
 
+    # Named functions
+    def get_named_function_list(self) -> list[NamedFunctionDict]: ...
+    def new_named_function(
+        self,
+        name: str,
+        formula: str,
+        parameters: list[NamedFunctionParameterInput] | None = None,
+        scope: int | None = None,
+        hidden: bool = False,
+        description: str = "",
+    ) -> None: ...
+    def update_named_function(
+        self,
+        name: str,
+        scope: int | None,
+        new_name: str,
+        new_formula: str,
+        new_parameters: list[NamedFunctionParameterInput] | None = None,
+        new_scope: int | None = None,
+        new_hidden: bool = False,
+        new_description: str = "",
+    ) -> None: ...
+    def delete_named_function(self, name: str, scope: int | None) -> None: ...
+    def check_named_function(
+        self,
+        name: str,
+        formula: str,
+        parameters: list[NamedFunctionParameterInput] | None = None,
+        scope: int | None = None,
+        description: str = "",
+        current_name: str | None = None,
+        current_scope: int | None = None,
+    ) -> NamedFunctionCheckDict: ...
+    def named_function_usage_count(self, name: str, scope: int | None) -> int: ...
+
     # Workbook properties
     def get_theme(self) -> dict[str, Any]: ...
     def set_theme(self, theme: dict[str, Any]) -> None: ...
@@ -306,6 +372,8 @@ class Model:
     def set_timezone(self, timezone: str) -> None: ...
     def get_locale(self) -> str: ...
     def set_locale(self, locale: str) -> None: ...
+    def get_date_system(self) -> DateSystem: ...
+    def set_date_system(self, date_system: DateSystem) -> None: ...
     def get_language(self) -> str: ...
     def set_language(self, language: str) -> None: ...
     def get_fmt_settings(self) -> dict[str, str]: ...
@@ -361,6 +429,8 @@ class UserModel:
     def set_timezone(self, timezone: str) -> None: ...
     def get_locale(self) -> str: ...
     def set_locale(self, locale: str) -> None: ...
+    def get_date_system(self) -> DateSystem: ...
+    def set_date_system(self, date_system: DateSystem) -> None: ...
     def get_language(self) -> str: ...
     def set_language(self, language: str) -> None: ...
     def get_fmt_settings(self) -> dict[str, str]: ...
@@ -590,6 +660,41 @@ class UserModel:
     def is_valid_defined_name(
         self, name: str, scope: int | None, formula: str
     ) -> None: ...
+
+    # Named functions
+    def get_named_function_list(self) -> list[NamedFunctionDict]: ...
+    def new_named_function(
+        self,
+        name: str,
+        formula: str,
+        parameters: list[NamedFunctionParameterInput] | None = None,
+        scope: int | None = None,
+        hidden: bool = False,
+        description: str = "",
+    ) -> None: ...
+    def update_named_function(
+        self,
+        name: str,
+        scope: int | None,
+        new_name: str,
+        new_formula: str,
+        new_parameters: list[NamedFunctionParameterInput] | None = None,
+        new_scope: int | None = None,
+        new_hidden: bool = False,
+        new_description: str = "",
+    ) -> None: ...
+    def delete_named_function(self, name: str, scope: int | None) -> None: ...
+    def check_named_function(
+        self,
+        name: str,
+        formula: str,
+        parameters: list[NamedFunctionParameterInput] | None = None,
+        scope: int | None = None,
+        description: str = "",
+        current_name: str | None = None,
+        current_scope: int | None = None,
+    ) -> NamedFunctionCheckDict: ...
+    def named_function_usage_count(self, name: str, scope: int | None) -> int: ...
 
     # Selection
     def get_selected_sheet(self) -> int: ...

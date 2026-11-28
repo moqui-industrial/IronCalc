@@ -518,6 +518,9 @@ const Workbook = (
     openNamedRanges: whenEditable(() => {
       openDrawer("namedRanges");
     }),
+    openNamedFunctions: whenEditable(() => {
+      openDrawer("namedFunctions");
+    }),
     openThemes: whenEditable(() => {
       openDrawer("themes");
     }),
@@ -590,6 +593,11 @@ const Workbook = (
     },
     zoomOut: (): void => {
       workbookState.setZoom(zoomOutLevel(workbookState.getZoom()));
+      setRedrawId((id) => id + 1);
+    },
+    getFocusCell: () => workbookState.getFocusCell(),
+    setFocusCell: (on: boolean): void => {
+      workbookState.setFocusCell(on);
       setRedrawId((id) => id + 1);
     },
   };
@@ -1123,6 +1131,8 @@ const Workbook = (
             model.setShowGridLines(sheet, show);
             setRedrawId((id) => id + 1);
           }}
+          focusCell={actions.getFocusCell()}
+          onToggleFocusCell={actions.setFocusCell}
           formatOptions={fmtSettings}
           onOpenConditionalFormatting={() =>
             openDrawer("conditionalFormatting")
@@ -1132,6 +1142,8 @@ const Workbook = (
           }
           onOpenNamedStyles={actions.openNamedStyles}
           isNamedStylesOpen={isDrawerOpen && drawerType === "namedStyles"}
+          onOpenNamedFunctions={actions.openNamedFunctions}
+          isNamedFunctionsOpen={isDrawerOpen && drawerType === "namedFunctions"}
           onOpenLinkDialog={actions.openLinkDialog}
           themes={themes}
           currentTheme={currentTheme}
@@ -1319,10 +1331,17 @@ const Workbook = (
         initialLocale={model.getLocale()}
         initialTimezone={model.getTimezone()}
         initialLanguage={model.getLanguage()}
-        onSettingsSave={(locale, timezone, language, focusOnOpen) => {
+        onSettingsSave={(
+          locale,
+          timezone,
+          language,
+          dateSystem,
+          focusOnOpen,
+        ) => {
           model.setLocale(locale);
           model.setTimezone(timezone);
           model.setLanguage(language);
+          model.setDateSystem(dateSystem);
           if (focusOnOpen) {
             model.setFocusOnOpen(
               focusOnOpen.sheet,

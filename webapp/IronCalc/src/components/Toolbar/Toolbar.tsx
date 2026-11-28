@@ -12,6 +12,7 @@ import {
   AlignLeft,
   AlignRight,
   ArrowDownToLine,
+  ArrowsToAxisHorizontal,
   ArrowUpToLine,
   Bold,
   Brush,
@@ -39,6 +40,8 @@ import {
   Redo2,
   RemoveFormatting,
   Rows3,
+  ScanSquare,
+  SquareFunction,
   Strikethrough,
   SwatchBook,
   TableCellsMerge,
@@ -52,7 +55,6 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowMiddleFromLine } from "../../icons";
 import BorderPicker from "../BorderPicker/BorderPicker";
 import { Button } from "../Button/Button";
 import { IconButton } from "../Button/IconButton";
@@ -129,11 +131,15 @@ type ToolbarProperties = {
   numFmt: string;
   showGridLines: boolean;
   onToggleShowGridLines: (show: boolean) => void;
+  focusCell: boolean;
+  onToggleFocusCell: (on: boolean) => void;
   formatOptions: FmtSettings;
   onOpenConditionalFormatting: () => void;
   isConditionalFormattingOpen: boolean;
   onOpenNamedStyles: () => void;
   isNamedStylesOpen: boolean;
+  onOpenNamedFunctions: () => void;
+  isNamedFunctionsOpen: boolean;
   onOpenLinkDialog: () => void;
   themes: IronCalcTheme[];
   currentTheme: IronCalcTheme;
@@ -579,6 +585,15 @@ function Toolbar(properties: ToolbarProperties) {
               disabled={!canEdit}
             />
           </Tooltip>
+          <Tooltip title={t("toolbar.named_functions")}>
+            <IconButton
+              icon={<SquareFunction />}
+              aria-label={t("toolbar.named_functions")}
+              pressed={properties.isNamedFunctionsOpen}
+              onClick={properties.onOpenNamedFunctions}
+              disabled={!canEdit}
+            />
+          </Tooltip>
         </div>
 
         <div className="ic-toolbar-divider" />
@@ -637,7 +652,7 @@ function Toolbar(properties: ToolbarProperties) {
           </Tooltip>
           <Tooltip title={t("toolbar.vertical_align_middle")}>
             <IconButton
-              icon={<ArrowMiddleFromLine />}
+              icon={<ArrowsToAxisHorizontal />}
               aria-label={t("toolbar.vertical_align_middle")}
               pressed={properties.verticalAlign === "center"}
               onClick={() => properties.onToggleVerticalAlign("center")}
@@ -755,6 +770,16 @@ function Toolbar(properties: ToolbarProperties) {
                 properties.onToggleShowGridLines(!properties.showGridLines)
               }
               disabled={!canEdit}
+            />
+          </Tooltip>
+          <Tooltip title={t("toolbar.focus_cell")}>
+            <IconButton
+              icon={<ScanSquare />}
+              aria-label={t("toolbar.focus_cell")}
+              pressed={properties.focusCell}
+              onClick={() =>
+                properties.onToggleFocusCell(!properties.focusCell)
+              }
             />
           </Tooltip>
         </div>

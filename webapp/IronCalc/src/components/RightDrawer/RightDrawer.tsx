@@ -1,4 +1,5 @@
 import type {
+  DateSystem,
   FmtSettings,
   FocusOnOpen,
   IronCalcTheme,
@@ -28,6 +29,7 @@ const KEYBOARD_RESIZE_STEP = 16;
 
 export type DrawerType =
   | "namedRanges"
+  | "namedFunctions"
   | "namedStyles"
   | "settings"
   | "conditionalFormatting"
@@ -65,6 +67,7 @@ interface RightDrawerProps {
     locale: string,
     timezone: string,
     language: string,
+    dateSystem: DateSystem,
     focusOnOpen: FocusOnOpen | null,
   ) => void;
 }
@@ -199,6 +202,7 @@ const RightDrawer = ({
             initialLocale={initialLocale}
             initialTimezone={initialTimezone}
             initialLanguage={initialLanguage}
+            initialDateSystem={model.getDateSystem()}
             initialFocusOnOpen={model.getFocusOnOpen()}
             worksheets={model.getWorksheetsProperties()}
             getSelectedCell={() => {
@@ -219,6 +223,17 @@ const RightDrawer = ({
             currentTheme={currentTheme}
           />
         );
+      case "namedFunctions":
+        return (
+          <NamedRanges
+            key="functions"
+            initialKind="function"
+            onClose={onClose}
+            model={model}
+            onUpdate={onUpdate}
+            getSelectedArea={getSelectedArea}
+          />
+        );
       case "themes":
         return (
           <Themes
@@ -231,6 +246,8 @@ const RightDrawer = ({
       default:
         return (
           <NamedRanges
+            key="ranges"
+            initialKind="range"
             onClose={onClose}
             model={model}
             onUpdate={onUpdate}
