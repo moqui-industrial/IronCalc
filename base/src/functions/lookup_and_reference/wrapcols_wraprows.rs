@@ -1,3 +1,4 @@
+use crate::functions::math_and_trigonometry::array_size::{check_size, size, Building};
 use crate::{
     calc_result::CalcResult,
     expressions::{
@@ -42,6 +43,10 @@ impl<'a> Model<'a> {
 
         let n = flat.len();
         let num_cols = n.div_ceil(wrap_count);
+        if let Err(error) = check_size(wrap_count, num_cols, size(1, n), cell) {
+            return error;
+        }
+        let mut building = Building::default();
 
         let mut result: Vec<Vec<ArrayNode>> = vec![Vec::with_capacity(num_cols); wrap_count];
         for (i, val) in flat.into_iter().enumerate() {
@@ -50,6 +55,9 @@ impl<'a> Model<'a> {
         // Pad the last (partial) column
         for row in &mut result {
             while row.len() < num_cols {
+                if !building.counts(&pad) {
+                    return Building::error(cell);
+                }
                 row.push(pad.clone());
             }
         }
@@ -88,6 +96,11 @@ impl<'a> Model<'a> {
             Err(e) => return e,
         };
 
+        let rows = flat.len().div_ceil(wrap_count);
+        if let Err(error) = check_size(rows, wrap_count, size(1, flat.len()), cell) {
+            return error;
+        }
+        let mut building = Building::default();
         let mut result: Vec<Vec<ArrayNode>> = Vec::new();
         let mut chunk = Vec::with_capacity(wrap_count);
         for val in flat {
@@ -99,6 +112,9 @@ impl<'a> Model<'a> {
         }
         if !chunk.is_empty() {
             while chunk.len() < wrap_count {
+                if !building.counts(&pad) {
+                    return Building::error(cell);
+                }
                 chunk.push(pad.clone());
             }
             result.push(chunk);

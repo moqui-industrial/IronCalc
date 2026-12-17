@@ -5,6 +5,7 @@ use crate::{
         token::Error,
         types::CellReferenceIndex,
     },
+    functions::math_and_trigonometry::array_size::{check_size, size_of, Building},
     model::Model,
 };
 
@@ -34,7 +35,14 @@ impl<'a> Model<'a> {
             return CalcResult::Array(vec![]);
         }
 
+        let columns = arrays.iter().map(|a| a.first().map_or(0, Vec::len)).sum();
+        let from = arrays.iter().map(|a| size_of(a)).max().unwrap_or(0);
+        if let Err(error) = check_size(max_rows, columns, from, cell) {
+            return error;
+        }
+
         let na = ArrayNode::Error(Error::NA);
+        let mut building = Building::default();
         let mut result: Vec<Vec<ArrayNode>> = Vec::with_capacity(max_rows);
         for r in 0..max_rows {
             let mut row: Vec<ArrayNode> = Vec::new();
@@ -45,6 +53,9 @@ impl<'a> Model<'a> {
                     let ncols = arr.first().map(|r| r.len()).unwrap_or(0);
                     row.extend(std::iter::repeat_n(na.clone(), ncols));
                 }
+            }
+            if !row.iter().all(|value| building.counts(value)) {
+                return Building::error(cell);
             }
             result.push(row);
         }
@@ -82,10 +93,20 @@ impl<'a> Model<'a> {
             return CalcResult::Array(vec![]);
         }
 
+        let rows = arrays.iter().map(Vec::len).sum();
+        let from = arrays.iter().map(|a| size_of(a)).max().unwrap_or(0);
+        if let Err(error) = check_size(rows, max_cols, from, cell) {
+            return error;
+        }
+
         let na = ArrayNode::Error(Error::NA);
-        let mut result: Vec<Vec<ArrayNode>> = Vec::new();
+        let mut building = Building::default();
+        let mut result: Vec<Vec<ArrayNode>> = Vec::with_capacity(rows);
         for arr in arrays {
             for row in arr {
+                if !row.iter().all(|value| building.counts(value)) {
+                    return Building::error(cell);
+                }
                 let mut padded = row;
                 while padded.len() < max_cols {
                     padded.push(na.clone());

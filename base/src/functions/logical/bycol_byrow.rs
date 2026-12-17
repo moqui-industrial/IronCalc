@@ -5,7 +5,7 @@ use crate::{
         token::Error,
         types::CellReferenceIndex,
     },
-    functions::math_and_trigonometry::array_size::check_array_size,
+    functions::math_and_trigonometry::array_size::{check_array_size, Building},
     model::Model,
 };
 
@@ -34,12 +34,17 @@ impl<'a> Model<'a> {
         }
 
         let num_cols = data[0].len();
+        let mut building = Building::default();
         let mut results = Vec::with_capacity(num_cols);
 
         for j in 0..num_cols {
             let column: Vec<Vec<ArrayNode>> = data.iter().map(|row| vec![row[j].clone()]).collect();
             let result = self.call_lambda(lambda_result.clone(), &[Node::ArrayKind(column)], cell);
-            results.push(self.lambda_result_to_array_node(result));
+            let element = self.lambda_result_to_array_node(result);
+            if !building.counts(&element) {
+                return Building::error(cell);
+            }
+            results.push(element);
         }
 
         CalcResult::Array(vec![results])
@@ -68,6 +73,7 @@ impl<'a> Model<'a> {
             return lambda_result;
         }
 
+        let mut building = Building::default();
         let mut results = Vec::with_capacity(data.len());
 
         for row in &data {
@@ -76,7 +82,11 @@ impl<'a> Model<'a> {
                 &[Node::ArrayKind(vec![row.clone()])],
                 cell,
             );
-            results.push(vec![self.lambda_result_to_array_node(result)]);
+            let element = self.lambda_result_to_array_node(result);
+            if !building.counts(&element) {
+                return Building::error(cell);
+            }
+            results.push(vec![element]);
         }
 
         CalcResult::Array(results)
@@ -129,6 +139,7 @@ impl<'a> Model<'a> {
             return lambda_result;
         }
 
+        let mut building = Building::default();
         let mut result = Vec::with_capacity(rows);
         for r in 1..=rows {
             let mut row = Vec::with_capacity(cols);
@@ -138,7 +149,11 @@ impl<'a> Model<'a> {
                     vec![CalcResult::Number(r as f64), CalcResult::Number(c as f64)],
                     cell,
                 );
-                row.push(self.lambda_result_to_array_node(cell_result));
+                let element = self.lambda_result_to_array_node(cell_result);
+                if !building.counts(&element) {
+                    return Building::error(cell);
+                }
+                row.push(element);
             }
             result.push(row);
         }

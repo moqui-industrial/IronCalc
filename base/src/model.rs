@@ -30,6 +30,7 @@ use crate::{
         format::{format_number, parse_formatted_number},
         lexer::is_likely_date_number_format,
     },
+    functions::math_and_trigonometry::array_size::too_big,
     implicit_intersection::implicit_intersection,
     language::{get_default_language, get_language, Language},
     locale::{get_default_locale, get_locale, Locale},
@@ -1676,12 +1677,30 @@ impl<'a> Model<'a> {
         self.workbook.worksheet(sheet)?.is_empty_cell(row, column)
     }
 
+    /// What is read of a range that has more cells than there is memory for:
+    /// an error in its place, and the formula that reads it is the same error,
+    /// whatever it makes of it. None for one that fits.
+    pub(crate) fn unread(
+        &mut self,
+        left: CellReferenceIndex,
+        right: CellReferenceIndex,
+    ) -> Option<Vec<Vec<ArrayNode>>> {
+        let height = (right.row - left.row + 1).max(0) as usize;
+        let width = (right.column - left.column + 1).max(0) as usize;
+        let (error, message) = too_big(height, width)?;
+        self.evaluation.refused = Some((error.clone(), message));
+        Some(vec![vec![ArrayNode::Error(error)]])
+    }
+
     /// Evaluates all cells in a given range and returns the results in a 2D vector.
     pub(crate) fn evaluate_range(
         &mut self,
         left: CellReferenceIndex,
         right: CellReferenceIndex,
     ) -> Vec<Vec<ArrayNode>> {
+        if let Some(error) = self.unread(left, right) {
+            return error;
+        }
         let width = (right.column - left.column + 1).max(0) as usize;
         let height = (right.row - left.row + 1).max(0) as usize;
         let mut result = Vec::with_capacity(height);
@@ -1709,6 +1728,9 @@ impl<'a> Model<'a> {
         left: CellReferenceIndex,
         right: CellReferenceIndex,
     ) -> Option<Vec<f64>> {
+        if self.unread(left, right).is_some() {
+            return None;
+        }
         let width = (right.column - left.column + 1).max(0) as usize;
         let height = (right.row - left.row + 1).max(0) as usize;
         let mut numbers = Vec::with_capacity(width * height);

@@ -7,7 +7,10 @@ use crate::{
         token::{Error, OpCompare},
         types::CellReferenceIndex,
     },
-    functions::util::compare_values,
+    functions::{
+        math_and_trigonometry::array_size::{check_size, size_of, MAX_ARRAY_TEXT},
+        util::compare_values,
+    },
     model::Model,
 };
 
@@ -214,7 +217,10 @@ impl<'a> Model<'a> {
                 let m2 = a2.first().map(|r| r.len()).unwrap_or(0);
                 let n = n1.max(n2);
                 let m = m1.max(m2);
-
+                let from = size_of(&a1).max(size_of(&a2));
+                if let Err(error) = check_size(n, m, from, cell) {
+                    return error;
+                }
                 let mut array = Vec::new();
                 for i in 0..n {
                     let row1 = bcast_idx(n1, i).and_then(|ri| a1.get(ri));
@@ -269,14 +275,23 @@ impl<'a> Model<'a> {
         };
 
         // Concatenates two array elements, propagating errors as error nodes.
+        // Past the text an array may have the rest is errors, and so is the
+        // result.
+        let bytes = std::cell::Cell::new(0);
         let concat_nodes = |a: &ArrayNode, b: &ArrayNode| -> ArrayNode {
+            if bytes.get() > MAX_ARRAY_TEXT {
+                return ArrayNode::Error(Error::ERROR);
+            }
             match (array_node_to_string(a), array_node_to_string(b)) {
-                (Ok(sa), Ok(sb)) => ArrayNode::String(format!("{sa}{sb}")),
+                (Ok(sa), Ok(sb)) => {
+                    bytes.set(bytes.get() + sa.len() + sb.len());
+                    ArrayNode::String(format!("{sa}{sb}"))
+                }
                 (Err(e), _) | (_, Err(e)) => ArrayNode::Error(e),
             }
         };
 
-        match (l, r) {
+        let result = match (l, r) {
             (StringOrArray::String(s1), StringOrArray::String(s2)) => {
                 CalcResult::String(format!("{s1}{s2}"))
             }
@@ -305,6 +320,10 @@ impl<'a> Model<'a> {
                 let m2 = a2.first().map(|r| r.len()).unwrap_or(0);
                 let rows = n1.max(n2);
                 let cols = m1.max(m2);
+                let from = size_of(&a1).max(size_of(&a2));
+                if let Err(error) = check_size(rows, cols, from, cell) {
+                    return error;
+                }
                 let mut array = Vec::with_capacity(rows);
                 for ri in 0..rows {
                     let row1 = bcast_idx(n1, ri).and_then(|i| a1.get(i));
@@ -323,7 +342,11 @@ impl<'a> Model<'a> {
                 }
                 CalcResult::Array(array)
             }
+        };
+        if bytes.get() > MAX_ARRAY_TEXT {
+            return CalcResult::new_error(Error::ERROR, cell, "too much text".to_string());
         }
+        result
     }
 
     /// Applies a comparison operator element-wise.
@@ -419,6 +442,10 @@ impl<'a> Model<'a> {
                 let m2 = ra.first().map(|r| r.len()).unwrap_or(0);
                 let rows = n1.max(n2);
                 let cols = m1.max(m2);
+                let from = size_of(&la).max(size_of(&ra));
+                if let Err(error) = check_size(rows, cols, from, cell) {
+                    return error;
+                }
                 let mut array = Vec::with_capacity(rows);
                 for ri in 0..rows {
                     let lrow = bcast_idx(n1, ri).and_then(|i| la.get(i));

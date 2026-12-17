@@ -6,6 +6,7 @@ mod map_reduce;
 mod scan;
 mod switch;
 
+use crate::functions::math_and_trigonometry::array_size::{check_size, size, Building};
 use crate::{
     arithmetic::bcast_idx,
     calc_result::CalcResult,
@@ -164,6 +165,13 @@ impl<'a> Model<'a> {
         let max_rows = cond_rows.max(true_rows).max(false_rows);
         let max_cols = cond_cols.max(true_cols).max(false_cols);
 
+        let from = size(cond_rows, cond_cols)
+            .max(size(true_rows, true_cols))
+            .max(size(false_rows, false_cols));
+        if let Err(error) = check_size(max_rows, max_cols, from, cell) {
+            return error;
+        }
+        let mut building = Building::default();
         let mut output: Vec<Vec<ArrayNode>> = Vec::with_capacity(max_rows);
         for r in 0..max_rows {
             let mut row: Vec<ArrayNode> = Vec::with_capacity(max_cols);
@@ -184,6 +192,9 @@ impl<'a> Model<'a> {
                         },
                     },
                 };
+                if !building.counts(&node) {
+                    return Building::error(cell);
+                }
                 row.push(node);
             }
             output.push(row);
@@ -251,6 +262,11 @@ impl<'a> Model<'a> {
         let max_rows = value_rows.max(fb_rows);
         let max_cols = value_cols.max(fb_cols);
 
+        let from = size(value_rows, value_cols).max(size(fb_rows, fb_cols));
+        if let Err(error) = check_size(max_rows, max_cols, from, cell) {
+            return error;
+        }
+        let mut building = Building::default();
         let mut output: Vec<Vec<ArrayNode>> = Vec::with_capacity(max_rows);
         for r in 0..max_rows {
             let mut row: Vec<ArrayNode> = Vec::with_capacity(max_cols);
@@ -270,6 +286,9 @@ impl<'a> Model<'a> {
                     None if is_handled(&Error::NA) => if_arg_at(&fallback_arg, r, c),
                     None => ArrayNode::Error(Error::NA),
                 };
+                if !building.counts(&node) {
+                    return Building::error(cell);
+                }
                 row.push(node);
             }
             output.push(row);

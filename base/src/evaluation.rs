@@ -431,6 +431,9 @@ pub(crate) struct Evaluation {
     /// restart, the cells stay on `stack`, still `Evaluating`, to be run again
     /// from the top once the recursion has unwound.
     pub(crate) unwinding: bool,
+    /// Why the formula that runs is an error, whatever comes of it: it asked
+    /// for a range that is too large (`Model::unread`).
+    pub(crate) refused: Option<(Error, String)>,
 }
 
 /// How deep the recursion may go when nobody has said otherwise, in formulas
@@ -483,6 +486,7 @@ impl Default for Evaluation {
             max_stack: DEFAULT_MAX_STACK,
             stack_base: 0,
             unwinding: false,
+            refused: None,
         }
     }
 }
@@ -1343,7 +1347,22 @@ impl<'a> Model<'a> {
         // Shares the formula, it does not copy it.
         let node =
             Arc::clone(&self.parsed_formulas[cell_reference.sheet as usize][formula as usize].0);
-        match self.evaluate_node_in_context(&node, cell_reference) {
+        let outer = self.evaluation.refused.take();
+        let result = self.evaluate_node_in_context(&node, cell_reference);
+        let result = self.formula_result(result, cell_reference);
+        match std::mem::replace(&mut self.evaluation.refused, outer) {
+            Some((error, message)) => CalcResult::new_error(error, cell_reference, message),
+            None => result,
+        }
+    }
+
+    /// What a formula comes to as the value of its cell.
+    fn formula_result(
+        &mut self,
+        result: CalcResult,
+        cell_reference: CellReferenceIndex,
+    ) -> CalcResult {
+        match result {
             CalcResult::Range { left, right } => {
                 if left == right {
                     self.evaluate_cell(left)

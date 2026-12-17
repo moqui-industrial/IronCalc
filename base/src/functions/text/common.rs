@@ -9,6 +9,7 @@ use crate::{
     },
     formatter::format::{format_number, parse_formatted_number},
     functions::{
+        math_and_trigonometry::array_size::{check_size, size, Building},
         text::util::{lowercase, substitute, text_after, text_before, uppercase_char, Case},
         util::from_wildcard_to_regex,
     },
@@ -239,10 +240,12 @@ pub(super) fn broadcast_text(
 ) -> CalcResult {
     let mut rows = 1;
     let mut cols = 1;
+    let mut from = 0;
     for operand in operands {
         let (r, c) = operand.dims();
         rows = rows.max(r);
         cols = cols.max(c);
+        from = from.max(size(r, c));
     }
 
     // All scalars: return a single value.
@@ -262,11 +265,19 @@ pub(super) fn broadcast_text(
         };
     }
 
+    if let Err(error) = check_size(rows, cols, from, cell) {
+        return error;
+    }
     let mut result = Vec::with_capacity(rows);
+    let mut building = Building::default();
     for i in 0..rows {
         let mut data_row = Vec::with_capacity(cols);
         for j in 0..cols {
-            data_row.push(compute(i, j).unwrap_or_else(ArrayNode::Error));
+            let value = compute(i, j).unwrap_or_else(ArrayNode::Error);
+            if !building.counts(&value) {
+                return Building::error(cell);
+            }
+            data_row.push(value);
         }
         result.push(data_row);
     }

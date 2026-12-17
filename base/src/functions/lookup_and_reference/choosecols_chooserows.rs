@@ -1,6 +1,11 @@
 use crate::{
     calc_result::CalcResult,
-    expressions::{parser::Node, token::Error, types::CellReferenceIndex},
+    expressions::{
+        parser::{ArrayNode, Node},
+        token::Error,
+        types::CellReferenceIndex,
+    },
+    functions::math_and_trigonometry::array_size::{check_size, size_of, Building},
     model::Model,
 };
 
@@ -48,10 +53,18 @@ impl<'a> Model<'a> {
             col_indices.push(idx);
         }
 
-        let result = data
-            .iter()
-            .map(|row| col_indices.iter().map(|&c| row[c].clone()).collect())
-            .collect();
+        if let Err(error) = check_size(data.len(), col_indices.len(), size_of(&data), cell) {
+            return error;
+        }
+        let mut building = Building::default();
+        let mut result = Vec::with_capacity(data.len());
+        for row in &data {
+            let row: Vec<ArrayNode> = col_indices.iter().map(|&c| row[c].clone()).collect();
+            if !row.iter().all(|value| building.counts(value)) {
+                return Building::error(cell);
+            }
+            result.push(row);
+        }
 
         CalcResult::Array(result)
     }
@@ -78,6 +91,10 @@ impl<'a> Model<'a> {
 
         let num_rows = data.len() as i64;
 
+        if let Err(error) = check_size(args.len() - 1, data[0].len(), size_of(&data), cell) {
+            return error;
+        }
+        let mut building = Building::default();
         let mut result = Vec::with_capacity(args.len() - 1);
         for arg in &args[1..] {
             let n = match self.get_number(arg, cell) {
@@ -96,6 +113,9 @@ impl<'a> Model<'a> {
             } else {
                 (num_rows + n) as usize
             };
+            if !data[idx].iter().all(|value| building.counts(value)) {
+                return Building::error(cell);
+            }
             result.push(data[idx].clone());
         }
 

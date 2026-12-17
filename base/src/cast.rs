@@ -157,6 +157,9 @@ impl<'a> Model<'a> {
                         message: "3D ranges are not allowed".to_string(),
                     });
                 }
+                if let Some(error) = self.unread(left, right) {
+                    return Ok(NumberOrArray::Array(error));
+                }
                 // we need to convert the range into an array
                 let mut array = Vec::new();
                 for row in left.row..=right.row {

@@ -1,3 +1,4 @@
+use crate::functions::math_and_trigonometry::array_size::{check_size, size, Building};
 use crate::{
     calc_result::CalcResult,
     expressions::{
@@ -73,6 +74,10 @@ impl<'a> Model<'a> {
             ArrayNode::Error(Error::NA)
         };
 
+        if let Err(error) = check_size(target_rows, target_cols, size(src_rows, src_cols), cell) {
+            return error;
+        }
+        let mut building = Building::default();
         let mut result: Vec<Vec<ArrayNode>> = Vec::with_capacity(target_rows);
         for r in 0..target_rows {
             let mut row: Vec<ArrayNode> = Vec::with_capacity(target_cols);
@@ -82,6 +87,9 @@ impl<'a> Model<'a> {
                     .and_then(|src| src.get(c))
                     .cloned()
                     .unwrap_or_else(|| pad.clone());
+                if !building.counts(&val) {
+                    return Building::error(cell);
+                }
                 row.push(val);
             }
             result.push(row);

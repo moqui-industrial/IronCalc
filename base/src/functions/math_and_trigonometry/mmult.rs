@@ -5,7 +5,11 @@ use crate::{
         token::Error,
         types::CellReferenceIndex,
     },
-    functions::{spill_functions::transpose_array, Function},
+    functions::{
+        math_and_trigonometry::array_size::{check_size, size},
+        spill_functions::transpose_array,
+        Function,
+    },
     model::Model,
 };
 
@@ -114,6 +118,9 @@ fn multiply(a: Numbers, b: Numbers, cell: CellReferenceIndex) -> CalcResult {
     let (k2, n) = b.shape();
     if k != k2 {
         return CalcResult::new_error(Error::VALUE, cell, "MMULT dimension mismatch".to_string());
+    }
+    if let Err(error) = check_size(m, n, size(m, k).max(size(k, n)), cell) {
+        return error;
     }
     let a = a.into_rows();
     // C[i][j] = sum over p of A[i][p] * B[p][j], and for every element the

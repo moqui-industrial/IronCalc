@@ -1,6 +1,7 @@
 use crate::{
     calc_result::CalcResult,
     expressions::{parser::ArrayNode, parser::Node, token::Error, types::CellReferenceIndex},
+    functions::math_and_trigonometry::array_size::Building,
     model::Model,
 };
 
@@ -62,6 +63,7 @@ impl<'a> Model<'a> {
             array_node_to_calc_result(&data[0][0], cell)
         };
 
+        let mut building = Building::default();
         let mut result = vec![vec![ArrayNode::Empty; num_cols]; num_rows];
 
         // When no initial value, the first element seeds the accumulator and its
@@ -85,6 +87,9 @@ impl<'a> Model<'a> {
                     return accumulator;
                 }
                 result[i][j] = self.lambda_result_to_array_node(accumulator.clone());
+                if !building.counts(&result[i][j]) {
+                    return Building::error(cell);
+                }
             }
         }
 

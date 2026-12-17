@@ -2,6 +2,7 @@ use crate::cast::{calc_result_to_array_node, NumberOrArray};
 use crate::constants::{LAST_COLUMN, LAST_ROW};
 use crate::expressions::parser::ArrayNode;
 use crate::expressions::types::CellReferenceIndex;
+use crate::functions::math_and_trigonometry::array_size::Building;
 use crate::{
     calc_result::CalcResult, expressions::parser::Node, expressions::token::Error, model::Model,
     utils::ParsedReference,
@@ -858,14 +859,19 @@ impl<'a> Model<'a> {
                 self.evaluate_node_with_reference(&args[index_num], cell)
             }
             Ok(NumberOrArray::Array(index_array)) => {
-                let result = index_array
-                    .iter()
-                    .map(|row| {
-                        row.iter()
-                            .map(|node| self.choose_element(args, node, cell))
-                            .collect()
-                    })
-                    .collect();
+                let mut building = Building::default();
+                let mut result = Vec::with_capacity(index_array.len());
+                for index_row in &index_array {
+                    let mut row = Vec::with_capacity(index_row.len());
+                    for node in index_row {
+                        let element = self.choose_element(args, node, cell);
+                        if !building.counts(&element) {
+                            return Building::error(cell);
+                        }
+                        row.push(element);
+                    }
+                    result.push(row);
+                }
                 CalcResult::Array(result)
             }
             Err(calc_err) => calc_err,

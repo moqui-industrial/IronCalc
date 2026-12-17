@@ -1,6 +1,7 @@
 use crate::{
     calc_result::CalcResult,
     expressions::{parser::ArrayNode, parser::Node, token::Error, types::CellReferenceIndex},
+    functions::math_and_trigonometry::array_size::Building,
     model::Model,
 };
 
@@ -61,6 +62,7 @@ impl<'a> Model<'a> {
             }
         }
 
+        let mut building = Building::default();
         let mut result = vec![vec![ArrayNode::Empty; num_cols]; num_rows];
 
         for i in 0..num_rows {
@@ -71,6 +73,9 @@ impl<'a> Model<'a> {
                     .collect();
                 let cell_result = self.call_lambda_with_values(lambda_result.clone(), values, cell);
                 result[i][j] = self.lambda_result_to_array_node(cell_result);
+                if !building.counts(&result[i][j]) {
+                    return Building::error(cell);
+                }
             }
         }
 
