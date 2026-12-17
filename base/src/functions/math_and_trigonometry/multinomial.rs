@@ -8,8 +8,18 @@ use crate::{
     model::Model,
 };
 
-fn log_factorial(n: u64) -> f64 {
-    (1..=n).map(|i| (i as f64).ln()).sum()
+/// The number of ways to choose `k` of `n`, infinite when it is too large.
+fn choose(n: f64, k: f64) -> f64 {
+    let steps = k.min(n - k);
+    let (mut result, mut i) = (1.0, 0.0);
+    while i < steps {
+        result *= (n - i) / (i + 1.0);
+        if !f64::is_finite(result) {
+            return f64::INFINITY;
+        }
+        i += 1.0;
+    }
+    result
 }
 
 impl<'a> Model<'a> {
@@ -123,11 +133,16 @@ impl<'a> Model<'a> {
             }
         }
 
-        // Compute (sum)! / (n1! * n2! * ... * nk!) using f64 to handle large values.
-        // Use the log-factorial approach for numerical stability.
-        let sum: u64 = values.iter().sum();
-        let log_result = log_factorial(sum) - values.iter().map(|&v| log_factorial(v)).sum::<f64>();
-        let result = log_result.exp();
+        // (sum)! / (n1! * n2! * ... * nk!): for each value the ways to choose it
+        // of it and those before it
+        let (mut sum, mut result) = (0.0, 1.0);
+        for value in values {
+            sum += value as f64;
+            result *= choose(sum, value as f64);
+            if !f64::is_finite(result) {
+                break;
+            }
+        }
         if !result.is_finite() {
             return CalcResult::new_error(
                 Error::NUM,

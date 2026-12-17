@@ -2,6 +2,7 @@ use statrs::distribution::{Continuous, ContinuousCDF, Gamma};
 use statrs::function::gamma::{gamma, ln_gamma};
 
 use crate::expressions::types::CellReferenceIndex;
+use crate::functions::statistical::quantile::MAX_SHAPE;
 use crate::{
     calc_result::CalcResult, expressions::parser::Node, expressions::token::Error, model::Model,
 };
@@ -64,7 +65,7 @@ impl<'a> Model<'a> {
                 "x must be >= 0 in GAMMA.DIST".to_string(),
             );
         }
-        if alpha <= 0.0 || beta_scale <= 0.0 {
+        if alpha <= 0.0 || beta_scale <= 0.0 || (cumulative && alpha > MAX_SHAPE) {
             return CalcResult::new_error(
                 Error::NUM,
                 cell,
@@ -125,7 +126,7 @@ impl<'a> Model<'a> {
             );
         }
 
-        if alpha <= 0.0 || beta_scale <= 0.0 {
+        if alpha <= 0.0 || beta_scale <= 0.0 || alpha > MAX_SHAPE {
             return CalcResult::new_error(
                 Error::NUM,
                 cell,

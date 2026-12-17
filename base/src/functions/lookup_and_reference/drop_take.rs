@@ -46,7 +46,7 @@ impl<'a> Model<'a> {
             let take = (rows_arg as usize).min(num_rows);
             0..take
         } else {
-            let take = ((-rows_arg) as usize).min(num_rows);
+            let take = (rows_arg.unsigned_abs() as usize).min(num_rows);
             (num_rows - take)..num_rows
         };
 
@@ -62,7 +62,7 @@ impl<'a> Model<'a> {
                 let take = (cols_arg as usize).min(num_cols);
                 0..take
             } else {
-                let take = ((-cols_arg) as usize).min(num_cols);
+                let take = (cols_arg.unsigned_abs() as usize).min(num_cols);
                 (num_cols - take)..num_cols
             }
         } else {
@@ -110,7 +110,7 @@ impl<'a> Model<'a> {
             let drop = (rows_arg as usize).min(num_rows);
             drop..num_rows
         } else {
-            let drop = ((-rows_arg) as usize).min(num_rows);
+            let drop = (rows_arg.unsigned_abs() as usize).min(num_rows);
             0..(num_rows - drop)
         };
 
@@ -123,7 +123,7 @@ impl<'a> Model<'a> {
                 let drop = (cols_arg as usize).min(num_cols);
                 drop..num_cols
             } else {
-                let drop = ((-cols_arg) as usize).min(num_cols);
+                let drop = (cols_arg.unsigned_abs() as usize).min(num_cols);
                 0..(num_cols - drop)
             }
         } else {

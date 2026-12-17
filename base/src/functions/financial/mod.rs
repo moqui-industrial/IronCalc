@@ -1664,7 +1664,13 @@ impl<'a> Model<'a> {
                 "start period should come before end period".to_string(),
             );
         }
-        if rate <= 0.0 || nper <= 0.0 || pv <= 0.0 || start_period < 1 {
+        let periods = f64::from(end_period) - f64::from(start_period);
+        if rate <= 0.0
+            || nper <= 0.0
+            || pv <= 0.0
+            || start_period < 1
+            || periods > financial_depreciation::MAX_PERIODS
+        {
             return CalcResult::new_error(Error::NUM, cell, "invalid parameters".to_string());
         }
         let mut result = 0.0;
@@ -1732,7 +1738,13 @@ impl<'a> Model<'a> {
                 "start period should come before end period".to_string(),
             );
         }
-        if rate <= 0.0 || nper <= 0.0 || pv <= 0.0 || start_period < 1 {
+        let periods = f64::from(end_period) - f64::from(start_period);
+        if rate <= 0.0
+            || nper <= 0.0
+            || pv <= 0.0
+            || start_period < 1
+            || periods > financial_depreciation::MAX_PERIODS
+        {
             return CalcResult::new_error(Error::NUM, cell, "invalid parameters".to_string());
         }
         let mut result = 0.0;
@@ -1820,7 +1832,8 @@ impl<'a> Model<'a> {
         } else {
             12.0
         };
-        if month == 12.0 && period > life
+        if period > financial_depreciation::MAX_PERIODS
+            || month == 12.0 && period > life
             || (period > life + 1.0)
             || month <= 0.0
             || month > 12.0

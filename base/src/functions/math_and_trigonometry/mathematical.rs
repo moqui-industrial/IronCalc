@@ -1001,6 +1001,9 @@ impl<'a> Model<'a> {
         let mut k = 2.0;
         while k <= x {
             acc *= k;
+            if acc.is_infinite() {
+                return Err(Error::NUM);
+            }
             k += 1.0;
         }
         Ok(acc)
@@ -1017,6 +1020,9 @@ impl<'a> Model<'a> {
         let mut k = if x % 2.0 == 0.0 { 2.0 } else { 1.0 };
         while k <= x {
             acc *= k;
+            if acc.is_infinite() {
+                return Err(Error::NUM);
+            }
             k += 2.0;
         }
         Ok(acc)
@@ -1167,11 +1173,15 @@ impl<'a> Model<'a> {
                 message: "k cannot be greater than n".to_string(),
             };
         }
-        let k = k as usize;
+        // The same number, in fewer steps
+        let k = k.min(n - k) as usize;
         let mut result = 1.0;
         for i in 0..k {
             let t = i as f64;
             result *= (n - t) / (t + 1.0);
+            if !f64::is_finite(result) {
+                return too_large(cell);
+            }
         }
         CalcResult::Number(result)
     }
@@ -1214,14 +1224,23 @@ impl<'a> Model<'a> {
                 message: "Arguments must be non-negative integers".to_string(),
             };
         }
-        let k = k as usize;
+        // Of n and k the smaller number of steps: C(n + k - 1, k) is also
+        // C(n + k - 1, n - 1)
+        let (n, k) = if k > n { (k + 1.0, n - 1.0) } else { (n, k) };
         let mut result = 1.0;
-        for i in 0..k {
+        for i in 0..(k.max(0.0) as usize) {
             let t = i as f64;
             result *= (n + t) / (t + 1.0);
+            if !f64::is_finite(result) {
+                return too_large(cell);
+            }
         }
         CalcResult::Number(result)
     }
+}
+
+fn too_large(cell: CellReferenceIndex) -> CalcResult {
+    CalcResult::new_error(Error::NUM, cell, "The result is too large".to_string())
 }
 
 /// How ROUND, ROUNDUP, ROUNDDOWN and TRUNC round.

@@ -38,7 +38,7 @@ impl<'a> Model<'a> {
                 Ok(n) => n as i64,
                 Err(e) => return e,
             };
-            if n == 0 || n.abs() > num_cols {
+            if n == 0 || n.unsigned_abs() > num_cols.unsigned_abs() {
                 return CalcResult::new_error(
                     Error::VALUE,
                     cell,
@@ -101,7 +101,7 @@ impl<'a> Model<'a> {
                 Ok(n) => n as i64,
                 Err(e) => return e,
             };
-            if n == 0 || n.abs() > num_rows {
+            if n == 0 || n.unsigned_abs() > num_rows.unsigned_abs() {
                 return CalcResult::new_error(
                     Error::VALUE,
                     cell,

@@ -27,6 +27,9 @@ fn format_thousands(n: u64) -> String {
     result.chars().rev().collect()
 }
 
+/// The most decimals of DOLLAR and FIXED, as in Excel.
+const MAX_DECIMALS: i32 = 127;
+
 /// Formats a non-negative f64 with the given decimal places and optional thousands separator.
 /// Returns the formatted string without sign.
 fn format_abs(abs_value: f64, decimals: i32, use_thousands: bool) -> String {
@@ -53,7 +56,7 @@ fn format_abs(abs_value: f64, decimals: i32, use_thousands: bool) -> String {
         }
     } else {
         // Negative decimals: round to 10^(-decimals) places
-        let factor = 10f64.powi(-decimals);
+        let factor = 10f64.powi(decimals.saturating_neg());
         let rounded = ((abs_value / factor).round() * factor) as u64;
         if use_thousands {
             format_thousands(rounded)
@@ -82,6 +85,9 @@ impl<'a> Model<'a> {
         } else {
             2
         };
+        if decimals > MAX_DECIMALS {
+            return CalcResult::new_error(Error::VALUE, cell, "Too many decimals".to_string());
+        }
         let formatted = format_abs(value.abs(), decimals, true);
         let result = if value < 0.0 {
             format!("(${})", formatted)
@@ -108,6 +114,9 @@ impl<'a> Model<'a> {
         } else {
             2
         };
+        if decimals > MAX_DECIMALS {
+            return CalcResult::new_error(Error::VALUE, cell, "Too many decimals".to_string());
+        }
         let no_commas = if args.len() == 3 {
             match self.get_boolean(&args[2], cell) {
                 Ok(b) => b,

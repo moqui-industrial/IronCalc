@@ -120,8 +120,8 @@ pub fn calendar_year(year: i32) -> i32 {
 }
 
 fn epoch_plus(serial: i64) -> Result<NaiveDate, DateError> {
-    epoch()
-        .checked_add_signed(Duration::days(serial))
+    Duration::try_days(serial)
+        .and_then(|days| epoch().checked_add_signed(days))
         .ok_or(DateError::OutOfRange)
 }
 

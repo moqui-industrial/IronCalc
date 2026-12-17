@@ -5,6 +5,9 @@ use crate::{
     calc_result::CalcResult, expressions::parser::Node, expressions::token::Error, model::Model,
 };
 
+/// The most terms of a sum.
+const MAX_TERMS: f64 = 1_000_000.0;
+
 impl<'a> Model<'a> {
     // =HYPGEOM.DIST(sample_s, number_sample, population_s, number_pop, cumulative)
     pub(crate) fn fn_hyp_geom_dist(
@@ -75,6 +78,15 @@ impl<'a> Model<'a> {
                 origin: cell,
                 message: "Invalid parameters for HYPGEOM.DIST".to_string(),
             };
+        }
+
+        // The sum has a term for each success up to the sample's
+        if cumulative && sample_s > MAX_TERMS {
+            return CalcResult::new_error(
+                Error::NUM,
+                cell,
+                "HYPGEOM.DIST: too many successes to add up".to_string(),
+            );
         }
 
         let n_pop = number_pop as u64;

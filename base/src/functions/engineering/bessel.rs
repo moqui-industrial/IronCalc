@@ -12,6 +12,11 @@ use super::transcendental::{bessel_i, bessel_j, bessel_k, bessel_y};
 // Notice that the parameters for Bessel functions in Excel and here have inverted order
 // EXCEL_BESSEL(x, n) => bessel(n, x)
 
+/// The order of a Bessel function, whose steps it counts: none past a million.
+fn order(n: f64) -> Option<i32> {
+    (n.abs() <= 1_000_000.0).then_some(n.trunc() as i32)
+}
+
 impl<'a> Model<'a> {
     pub(crate) fn fn_besseli(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
         if args.len() != 2 {
@@ -25,7 +30,13 @@ impl<'a> Model<'a> {
             Ok(f) => f,
             Err(s) => return s,
         };
-        let n = n.trunc() as i32;
+        let Some(n) = order(n) else {
+            return CalcResult::new_error(
+                Error::NUM,
+                cell,
+                "The order of the Bessel function is too large".to_string(),
+            );
+        };
         let result = bessel_i(n, x);
         if result.is_infinite() || result.is_nan() {
             return CalcResult::Error {
@@ -48,7 +59,13 @@ impl<'a> Model<'a> {
             Ok(f) => f,
             Err(s) => return s,
         };
-        let n = n.trunc() as i32;
+        let Some(n) = order(n) else {
+            return CalcResult::new_error(
+                Error::NUM,
+                cell,
+                "The order of the Bessel function is too large".to_string(),
+            );
+        };
         if n < 0 {
             // In Excel this ins #NUM!
             return CalcResult::Error {
@@ -80,7 +97,13 @@ impl<'a> Model<'a> {
             Ok(f) => f,
             Err(s) => return s,
         };
-        let n = n.trunc() as i32;
+        let Some(n) = order(n) else {
+            return CalcResult::new_error(
+                Error::NUM,
+                cell,
+                "The order of the Bessel function is too large".to_string(),
+            );
+        };
         let result = bessel_k(n, x);
         if result.is_infinite() || result.is_nan() {
             return CalcResult::Error {
@@ -104,7 +127,13 @@ impl<'a> Model<'a> {
             Ok(f) => f,
             Err(s) => return s,
         };
-        let n = n.trunc() as i32;
+        let Some(n) = order(n) else {
+            return CalcResult::new_error(
+                Error::NUM,
+                cell,
+                "The order of the Bessel function is too large".to_string(),
+            );
+        };
         if n < 0 {
             // In Excel this ins #NUM!
             return CalcResult::Error {

@@ -1,6 +1,7 @@
 use statrs::distribution::{Discrete, DiscreteCDF, Poisson};
 
 use crate::expressions::types::CellReferenceIndex;
+use crate::functions::statistical::quantile::MAX_SHAPE;
 use crate::{
     calc_result::CalcResult, expressions::parser::Node, expressions::token::Error, model::Model,
 };
@@ -33,7 +34,7 @@ impl<'a> Model<'a> {
             Err(e) => return e,
         };
 
-        if x < 0.0 || lambda < 0.0 {
+        if x < 0.0 || lambda < 0.0 || (cumulative && lambda > MAX_SHAPE) {
             return CalcResult::Error {
                 error: Error::NUM,
                 origin: cell,

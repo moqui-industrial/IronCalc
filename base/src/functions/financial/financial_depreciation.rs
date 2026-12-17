@@ -17,6 +17,9 @@ use super::calendar::{day_from_ymd, day_of, Day};
 // See https://github.com/fsprojects/ExcelFinancialFunctions
 // ---------------------------------------------------------------------------
 
+/// The most periods that are counted one by one, some thousand years of days.
+pub(super) const MAX_PERIODS: f64 = 1_000_000.0;
+
 // `totalDepr`: cumulative depreciation between period 0 and `period`.
 //
 // Walks the declining-balance schedule one (integer) period at a time,
@@ -390,6 +393,7 @@ impl<'a> Model<'a> {
             || end_period > life
             || start_period > end_period
             || end_period <= 0.0
+            || end_period > MAX_PERIODS
         {
             return CalcResult::new_error(Error::NUM, cell, "invalid parameters".to_string());
         }
@@ -458,6 +462,7 @@ impl<'a> Model<'a> {
             || period < 0.0
             || rate <= 0.0
             || date_purchased_serial >= first_period_serial
+            || period.min(1.0 / rate) > MAX_PERIODS
         {
             return CalcResult::new_error(Error::NUM, cell, "invalid parameters".to_string());
         }
@@ -535,6 +540,7 @@ impl<'a> Model<'a> {
             || period < 0.0
             || rate <= 0.0
             || date_purchased_serial >= first_period_serial
+            || period.min(1.0 / rate) > MAX_PERIODS
         {
             return CalcResult::new_error(Error::NUM, cell, "invalid parameters".to_string());
         }

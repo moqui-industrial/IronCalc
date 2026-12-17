@@ -1,6 +1,7 @@
 use statrs::distribution::{Continuous, ContinuousCDF, FisherSnedecor};
 
 use crate::expressions::types::CellReferenceIndex;
+use crate::functions::statistical::quantile;
 use crate::functions::statistical::t_dist::sample_var;
 use crate::{
     calc_result::CalcResult, expressions::parser::Node, expressions::token::Error, model::Model,
@@ -91,7 +92,7 @@ impl<'a> Model<'a> {
         };
 
         // Excel domain checks
-        if x < 0.0 {
+        if x < 0.0 || !(x * df1 + df2).is_finite() {
             return CalcResult::new_error(Error::NUM, cell, "x must be >= 0 in F.DIST".to_string());
         }
         if df1 < 1.0 || df2 < 1.0 {
@@ -146,7 +147,7 @@ impl<'a> Model<'a> {
             Err(e) => return e,
         };
 
-        if x < 0.0 {
+        if x < 0.0 || !(x * df1 + df2).is_finite() {
             return CalcResult::new_error(
                 Error::NUM,
                 cell,
@@ -221,18 +222,7 @@ impl<'a> Model<'a> {
             );
         }
 
-        let dist = match FisherSnedecor::new(df1, df2) {
-            Ok(d) => d,
-            Err(_) => {
-                return CalcResult::new_error(
-                    Error::NUM,
-                    cell,
-                    "Invalid parameters for F distribution".to_string(),
-                )
-            }
-        };
-
-        let x = dist.inverse_cdf(p);
+        let x = quantile::fisher(df1, df2, p);
         if x.is_nan() || x.is_infinite() || x < 0.0 {
             return CalcResult::new_error(Error::NUM, cell, "Invalid result for F.INV".to_string());
         }
@@ -274,19 +264,8 @@ impl<'a> Model<'a> {
             );
         }
 
-        let dist = match FisherSnedecor::new(df1, df2) {
-            Ok(d) => d,
-            Err(_) => {
-                return CalcResult::new_error(
-                    Error::NUM,
-                    cell,
-                    "Invalid parameters for F distribution".to_string(),
-                )
-            }
-        };
-
         // p is right-tail: p = P(F > x) = 1 - CDF(x)
-        let x = dist.inverse_cdf(1.0 - p);
+        let x = quantile::fisher(df1, df2, 1.0 - p);
         if x.is_nan() || x.is_infinite() || x < 0.0 {
             return CalcResult::new_error(
                 Error::NUM,

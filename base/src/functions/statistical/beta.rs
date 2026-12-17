@@ -1,6 +1,7 @@
 use statrs::distribution::{Beta, Continuous, ContinuousCDF};
 
 use crate::expressions::types::CellReferenceIndex;
+use crate::functions::statistical::quantile;
 use crate::{
     calc_result::CalcResult, expressions::parser::Node, expressions::token::Error, model::Model,
 };
@@ -188,18 +189,7 @@ impl<'a> Model<'a> {
             );
         }
 
-        let dist = match Beta::new(alpha, beta_param) {
-            Ok(d) => d,
-            Err(_) => {
-                return CalcResult::new_error(
-                    Error::NUM,
-                    cell,
-                    "Invalid parameters for Beta distribution".to_string(),
-                )
-            }
-        };
-
-        let t = dist.inverse_cdf(p);
+        let t = quantile::beta(alpha, beta_param, p);
         if t.is_nan() || t.is_infinite() {
             return CalcResult::new_error(
                 Error::NUM,

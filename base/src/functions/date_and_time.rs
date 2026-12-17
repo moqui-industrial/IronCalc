@@ -1632,7 +1632,7 @@ impl<'a> Model<'a> {
                 }
             }
         }
-        CalcResult::Number((end_serial - start_serial) as f64)
+        CalcResult::Number(end_serial.saturating_sub(start_serial) as f64)
     }
 
     pub(crate) fn fn_days360(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
