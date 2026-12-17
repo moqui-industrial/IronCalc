@@ -434,6 +434,18 @@ pub(crate) struct Evaluation {
     /// Why the formula that runs is an error, whatever comes of it: it asked
     /// for a range that is too large (`Model::unread`).
     pub(crate) refused: Option<(Error, String)>,
+    /// The calls of lambdas at work in the formula that runs.
+    pub(crate) lambda_calls: LambdaCalls,
+}
+
+/// How deep the lambdas of a formula have called one another.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct LambdaCalls {
+    pub(crate) depth: usize,
+    /// Where the stack was at the first call, or where that of their own began.
+    pub(crate) base: usize,
+    /// They go on with a stack of their own.
+    pub(crate) apart: bool,
 }
 
 /// How deep the recursion may go when nobody has said otherwise, in formulas
@@ -447,7 +459,7 @@ const DEFAULT_MAX_STACK: usize = 256 * 1024;
 
 /// Roughly where the stack is: the address of a local.
 #[inline(never)]
-fn stack_address() -> usize {
+pub(crate) fn stack_address() -> usize {
     let marker = 0u8;
     std::hint::black_box(&marker) as *const u8 as usize
 }
@@ -487,6 +499,7 @@ impl Default for Evaluation {
             stack_base: 0,
             unwinding: false,
             refused: None,
+            lambda_calls: LambdaCalls::default(),
         }
     }
 }
@@ -1258,7 +1271,8 @@ impl<'a> Model<'a> {
             self.evaluation.stack_base = here;
             return false;
         }
-        self.evaluation.depth >= self.evaluation.max_depth
+        self.evaluation.lambda_calls.apart
+            || self.evaluation.depth >= self.evaluation.max_depth
             || self.evaluation.stack_base.abs_diff(here) >= self.evaluation.max_stack
     }
 
@@ -1348,8 +1362,10 @@ impl<'a> Model<'a> {
         let node =
             Arc::clone(&self.parsed_formulas[cell_reference.sheet as usize][formula as usize].0);
         let outer = self.evaluation.refused.take();
+        let calls = std::mem::take(&mut self.evaluation.lambda_calls);
         let result = self.evaluate_node_in_context(&node, cell_reference);
         let result = self.formula_result(result, cell_reference);
+        self.evaluation.lambda_calls = calls;
         match std::mem::replace(&mut self.evaluation.refused, outer) {
             Some((error, message)) => CalcResult::new_error(error, cell_reference, message),
             None => result,
