@@ -1112,3 +1112,29 @@ fn failed_autofill_rows_does_not_corrupt_cse() {
         Ok("30".to_string())
     );
 }
+
+#[test]
+fn a_fill_waits_for_a_paused_evaluation() {
+    let mut model = UserModel::new_empty("model", "en", "UTC", "en").unwrap();
+    model.pause_evaluation();
+    model.set_user_input(0, 1, 1, "=ROW()*2").unwrap();
+    for across in [false, true] {
+        let source = Area {
+            sheet: 0,
+            row: 1,
+            column: 1,
+            width: 1,
+            height: 1,
+        };
+        if across {
+            model.auto_fill_columns(&source, 3).unwrap();
+        } else {
+            model.auto_fill_rows(&source, 3).unwrap();
+        }
+    }
+    assert_ne!(model.get_formatted_cell_value(0, 3, 1), Ok("6".to_string()));
+    model.resume_evaluation();
+    model.evaluate();
+    assert_eq!(model.get_formatted_cell_value(0, 3, 1), Ok("6".to_string()));
+    assert_eq!(model.get_formatted_cell_value(0, 1, 3), Ok("2".to_string()));
+}
