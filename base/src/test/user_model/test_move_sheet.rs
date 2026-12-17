@@ -157,3 +157,15 @@ fn move_propagates() {
 
     assert_eq!(sheet_names(&model2), ["Sheet2", "Sheet3", "Sheet1"]);
 }
+
+#[test]
+fn a_sheet_moves_after_one_before_the_selected_was_deleted() {
+    let mut model = new_empty_user_model();
+    model.new_sheet().unwrap();
+    model.new_sheet().unwrap();
+    assert_eq!(selected_name(&model), "Sheet3");
+    model.delete_sheet(0).unwrap();
+    assert_eq!(selected_name(&model), "Sheet3");
+    model.move_sheet(1, 0).unwrap();
+    assert_eq!(sheet_names(&model), ["Sheet3", "Sheet2"]);
+}

@@ -735,6 +735,10 @@ impl<'a> UserModel<'a> {
         }
 
         self.model.delete_sheet(sheet)?;
+        // The selected sheet is one there is, or the next move of a sheet
+        // moves it and then says that it failed
+        let last = (self.model.workbook.worksheets.len() as u32).saturating_sub(1);
+        self.view.sheet = self.view.sheet.min(last);
         self.view.sheets.remove(&sheet_id);
         Ok(())
     }
