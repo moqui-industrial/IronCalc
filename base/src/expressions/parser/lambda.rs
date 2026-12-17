@@ -23,6 +23,7 @@ impl<'a> Parser<'a> {
         // Parse items one by one. Items followed by the separator are parameters (must
         // be plain names or [name]). The final item before ')' is the body expression.
         let mut arg_index = 1;
+        let mut height = 0;
         let body = loop {
             // The cursor is currently in item `arg_index` of LAMBDA, so an EOF
             // here reports the argument context for the Formula Helper. LAMBDA
@@ -40,6 +41,9 @@ impl<'a> Parser<'a> {
             let expr = self.parse_expr();
             if let Node::ParseErrorKind { .. } = expr {
                 return expr;
+            }
+            if let Err(error) = self.grow(&mut height) {
+                return error;
             }
 
             if bracket_optional {

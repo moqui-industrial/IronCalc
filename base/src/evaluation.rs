@@ -50,6 +50,7 @@ use crate::expressions::types::Area;
 use crate::expressions::types::CellReferenceIndex;
 use crate::model::Model;
 use crate::sheet_data::Changes;
+use crate::stack::{address, used_apart, APART};
 use crate::types::{ArrayKind, Cell, Worksheet};
 
 /// The hasher of the maps the evaluation keeps about positions. Their keys are
@@ -434,18 +435,8 @@ pub(crate) struct Evaluation {
     /// Why the formula that runs is an error, whatever comes of it: it asked
     /// for a range that is too large (`Model::unread`).
     pub(crate) refused: Option<(Error, String)>,
-    /// The calls of lambdas at work in the formula that runs.
-    pub(crate) lambda_calls: LambdaCalls,
-}
-
-/// How deep the lambdas of a formula have called one another.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct LambdaCalls {
-    pub(crate) depth: usize,
-    /// Where the stack was at the first call, or where that of their own began.
-    pub(crate) base: usize,
-    /// They go on with a stack of their own.
-    pub(crate) apart: bool,
+    /// How deep the lambdas of the formula that runs have called one another.
+    pub(crate) lambda_depth: usize,
 }
 
 /// How deep the recursion may go when nobody has said otherwise, in formulas
@@ -456,13 +447,6 @@ pub(crate) struct LambdaCalls {
 /// thread) and cost nothing to workbooks that never reach them.
 const DEFAULT_MAX_DEPTH: usize = 64;
 const DEFAULT_MAX_STACK: usize = 256 * 1024;
-
-/// Roughly where the stack is: the address of a local.
-#[inline(never)]
-pub(crate) fn stack_address() -> usize {
-    let marker = 0u8;
-    std::hint::black_box(&marker) as *const u8 as usize
-}
 
 /// The limit a new model starts with. Under test it can be set from outside,
 /// `IRONCALC_MAX_DEPTH=1 cargo test`, so that every test of the crate runs
@@ -499,7 +483,7 @@ impl Default for Evaluation {
             stack_base: 0,
             unwinding: false,
             refused: None,
-            lambda_calls: LambdaCalls::default(),
+            lambda_depth: 0,
         }
     }
 }
@@ -1266,14 +1250,18 @@ impl<'a> Model<'a> {
     /// Whether the recursion has gone as deep as it is allowed to, in formulas
     /// or in stack. Never true for the outermost formula, which has to run.
     fn too_deep(&mut self) -> bool {
-        let here = stack_address();
+        let here = address();
         if self.evaluation.depth == 0 {
             self.evaluation.stack_base = here;
             return false;
         }
-        self.evaluation.lambda_calls.apart
-            || self.evaluation.depth >= self.evaluation.max_depth
-            || self.evaluation.stack_base.abs_diff(here) >= self.evaluation.max_stack
+        // What goes on with a stack of its own leaves the most of it to a
+        // formula that it reads
+        let used_too_much = match used_apart() {
+            Some(used) => used > APART / 4,
+            None => self.evaluation.stack_base.abs_diff(here) >= self.evaluation.max_stack,
+        };
+        used_too_much || self.evaluation.depth >= self.evaluation.max_depth
     }
 
     /// Runs the cells left on the stack above `base` by an unwind, from the
@@ -1362,10 +1350,10 @@ impl<'a> Model<'a> {
         let node =
             Arc::clone(&self.parsed_formulas[cell_reference.sheet as usize][formula as usize].0);
         let outer = self.evaluation.refused.take();
-        let calls = std::mem::take(&mut self.evaluation.lambda_calls);
+        let calls = std::mem::take(&mut self.evaluation.lambda_depth);
         let result = self.evaluate_node_in_context(&node, cell_reference);
         let result = self.formula_result(result, cell_reference);
-        self.evaluation.lambda_calls = calls;
+        self.evaluation.lambda_depth = calls;
         match std::mem::replace(&mut self.evaluation.refused, outer) {
             Some((error, message)) => CalcResult::new_error(error, cell_reference, message),
             None => result,

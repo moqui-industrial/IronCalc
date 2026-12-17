@@ -37,6 +37,7 @@ use crate::{
     implicit_intersection::implicit_intersection,
     language::{get_default_language, get_language, Language},
     locale::{get_default_locale, get_locale, Locale},
+    stack::{room, with_room, Room},
     types::*,
     utils as common,
 };
@@ -773,6 +774,17 @@ impl<'a> Model<'a> {
         cell: CellReferenceIndex,
     ) -> CalcResult {
         use Node::*;
+        match room() {
+            Room::Enough => {}
+            Room::Low => return with_room(|| self.evaluate_node_in_context(node, cell)),
+            Room::None => {
+                return CalcResult::new_error(
+                    Error::NUM,
+                    cell,
+                    "The formula needs more stack than there is".to_string(),
+                )
+            }
+        }
         match node {
             OpSumKind { kind, left, right } => match kind {
                 OpSum::Add => self.handle_arithmetic(left, right, cell, &|f1, f2| Ok(f1 + f2)),

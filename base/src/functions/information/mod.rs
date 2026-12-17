@@ -1,6 +1,7 @@
 mod isomitted;
 
 use crate::functions::Function;
+use crate::stack::{is_low, with_room};
 use crate::{
     calc_result::CalcResult,
     expressions::{
@@ -114,6 +115,9 @@ impl<'a> Model<'a> {
 
     /// Whether what `node` gives is a reference, as ISREF sees it.
     fn gives_reference(&mut self, node: &Node, cell: CellReferenceIndex) -> bool {
+        if is_low() {
+            return with_room(|| self.gives_reference(node, cell));
+        }
         match node {
             Node::ReferenceKind { .. } | Node::RangeKind { .. } | Node::OpRangeKind { .. } => true,
             // INDEX gives a reference when what it indexes is one, even to a

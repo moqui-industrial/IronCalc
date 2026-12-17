@@ -1,3 +1,4 @@
+use crate::stack::{is_low, with_room};
 use std::collections::HashSet;
 
 use crate::{
@@ -13,6 +14,9 @@ use crate::{
 /// When a nested LET is encountered that binds the same name, the walk stops past that
 /// pair's value expression — the inner LET will assign its own id for subsequent uses.
 pub(super) fn assign_variable_ids(node: &mut Node, target: &str, id: u32) {
+    if is_low() {
+        return with_room(|| assign_variable_ids(node, target, id));
+    }
     match node {
         Node::NamedVariableKind { name, id: var_id } if name == target && var_id.is_none() => {
             *var_id = Some(id);

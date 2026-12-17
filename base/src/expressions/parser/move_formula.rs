@@ -2,6 +2,7 @@ use super::{
     stringify::{defined_name_to_string, stringify_reference, DisplaceData},
     ArrayNode, Node, Reference,
 };
+use crate::stack::{is_low, with_room};
 use crate::{
     constants::{LAST_COLUMN, LAST_ROW},
     expressions::token::OpUnary,
@@ -109,6 +110,9 @@ fn to_string_moved(
     locale: &Locale,
     language: &Language,
 ) -> String {
+    if is_low() {
+        return with_room(|| to_string_moved(node, move_context, locale, language));
+    }
     use self::Node::*;
     match node {
         BooleanKind(value) => format!("{value}").to_uppercase(),

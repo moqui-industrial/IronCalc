@@ -40,7 +40,7 @@ use crate::locale::get_locale;
 use crate::locale::Locale;
 use crate::types::Table;
 
-use self::stringify::{visit_free_names, NameUse};
+use self::stringify::{to_rc_format, visit_free_names, NameUse};
 use super::lexer;
 use super::token;
 use super::token::OpUnary;
@@ -48,6 +48,7 @@ use super::token::TableReference;
 use super::token::TokenType;
 use super::types::*;
 use super::utils::number_to_column;
+use crate::stack::{is_low, is_to_be_had, room, with_room, Room, SHARED_LEVELS};
 
 use token::OpCompare;
 
@@ -142,7 +143,7 @@ pub struct CompletionContext {
     pub replace_from: usize,
 }
 
-#[derive(PartialEq, Clone, Debug)]
+#[derive(PartialEq, Debug)]
 pub enum Node {
     BooleanKind(bool),
     NumberKind(f64),
@@ -268,6 +269,178 @@ pub enum Node {
     EmptyArgKind,
 }
 
+/// As the derived one, but for the stack that a formula with many levels needs.
+impl Clone for Node {
+    #[allow(clippy::clone_on_copy)]
+    fn clone(&self) -> Node {
+        if is_low() {
+            return with_room(|| self.clone());
+        }
+        match self {
+            Node::BooleanKind(value) => Node::BooleanKind(value.clone()),
+            Node::NumberKind(value) => Node::NumberKind(value.clone()),
+            Node::StringKind(value) => Node::StringKind(value.clone()),
+            Node::ReferenceKind {
+                sheet_name,
+                sheet_index,
+                absolute_row,
+                absolute_column,
+                row,
+                column,
+            } => Node::ReferenceKind {
+                sheet_name: sheet_name.clone(),
+                sheet_index: sheet_index.clone(),
+                absolute_row: absolute_row.clone(),
+                absolute_column: absolute_column.clone(),
+                row: row.clone(),
+                column: column.clone(),
+            },
+            Node::RangeKind {
+                sheet_name,
+                sheet_index,
+                absolute_row1,
+                absolute_column1,
+                row1,
+                column1,
+                absolute_row2,
+                absolute_column2,
+                row2,
+                column2,
+            } => Node::RangeKind {
+                sheet_name: sheet_name.clone(),
+                sheet_index: sheet_index.clone(),
+                absolute_row1: absolute_row1.clone(),
+                absolute_column1: absolute_column1.clone(),
+                row1: row1.clone(),
+                column1: column1.clone(),
+                absolute_row2: absolute_row2.clone(),
+                absolute_column2: absolute_column2.clone(),
+                row2: row2.clone(),
+                column2: column2.clone(),
+            },
+            Node::WrongReferenceKind {
+                sheet_name,
+                absolute_row,
+                absolute_column,
+                row,
+                column,
+            } => Node::WrongReferenceKind {
+                sheet_name: sheet_name.clone(),
+                absolute_row: absolute_row.clone(),
+                absolute_column: absolute_column.clone(),
+                row: row.clone(),
+                column: column.clone(),
+            },
+            Node::WrongRangeKind {
+                sheet_name,
+                absolute_row1,
+                absolute_column1,
+                row1,
+                column1,
+                absolute_row2,
+                absolute_column2,
+                row2,
+                column2,
+            } => Node::WrongRangeKind {
+                sheet_name: sheet_name.clone(),
+                absolute_row1: absolute_row1.clone(),
+                absolute_column1: absolute_column1.clone(),
+                row1: row1.clone(),
+                column1: column1.clone(),
+                absolute_row2: absolute_row2.clone(),
+                absolute_column2: absolute_column2.clone(),
+                row2: row2.clone(),
+                column2: column2.clone(),
+            },
+            Node::OpRangeKind { left, right } => Node::OpRangeKind {
+                left: left.clone(),
+                right: right.clone(),
+            },
+            Node::OpConcatenateKind { left, right } => Node::OpConcatenateKind {
+                left: left.clone(),
+                right: right.clone(),
+            },
+            Node::OpSumKind { kind, left, right } => Node::OpSumKind {
+                kind: kind.clone(),
+                left: left.clone(),
+                right: right.clone(),
+            },
+            Node::OpProductKind { kind, left, right } => Node::OpProductKind {
+                kind: kind.clone(),
+                left: left.clone(),
+                right: right.clone(),
+            },
+            Node::OpPowerKind { left, right } => Node::OpPowerKind {
+                left: left.clone(),
+                right: right.clone(),
+            },
+            Node::FunctionKind { kind, args } => Node::FunctionKind {
+                kind: kind.clone(),
+                args: args.clone(),
+            },
+            Node::LambdaDefKind { parameters, body } => Node::LambdaDefKind {
+                parameters: parameters.clone(),
+                body: body.clone(),
+            },
+            Node::LambdaCallKind { lambda, args } => Node::LambdaCallKind {
+                lambda: lambda.clone(),
+                args: args.clone(),
+            },
+            Node::NamedFunctionKind { id, name, args } => Node::NamedFunctionKind {
+                id: id.clone(),
+                name: name.clone(),
+                args: args.clone(),
+            },
+            Node::ArrayKind(value) => Node::ArrayKind(value.clone()),
+            Node::DefinedNameKind {
+                name,
+                scope,
+                formula,
+                sheet,
+            } => Node::DefinedNameKind {
+                name: name.clone(),
+                scope: scope.clone(),
+                formula: formula.clone(),
+                sheet: sheet.clone(),
+            },
+            Node::TableNameKind(value) => Node::TableNameKind(value.clone()),
+            Node::NamedVariableKind { name, id } => Node::NamedVariableKind {
+                name: name.clone(),
+                id: id.clone(),
+            },
+            Node::ImplicitIntersection { automatic, child } => Node::ImplicitIntersection {
+                automatic: automatic.clone(),
+                child: child.clone(),
+            },
+            Node::SpillRangeOperator { child } => Node::SpillRangeOperator {
+                child: child.clone(),
+            },
+            Node::CompareKind { kind, left, right } => Node::CompareKind {
+                kind: kind.clone(),
+                left: left.clone(),
+                right: right.clone(),
+            },
+            Node::UnaryKind { kind, right } => Node::UnaryKind {
+                kind: kind.clone(),
+                right: right.clone(),
+            },
+            Node::ErrorKind(value) => Node::ErrorKind(value.clone()),
+            Node::ParseErrorKind {
+                formula,
+                message,
+                position,
+                expecting,
+            } => Node::ParseErrorKind {
+                formula: formula.clone(),
+                message: message.clone(),
+                position: position.clone(),
+                expecting: expecting.clone(),
+            },
+            Node::EmptyArgKind => Node::EmptyArgKind,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Parser<'a> {
     lexer: lexer::Lexer<'a>,
@@ -293,7 +466,43 @@ pub struct Parser<'a> {
     /// function/name completion even when the surrounding parse succeeds (`SU`,
     /// `A1+F`) or fails for an unrelated reason (`IF(VLOOK`). See that method.
     trailing_name: Option<(String, usize)>,
+    /// How deep the expression that is parsed is nested in others, and the
+    /// deepest of the formula
+    nesting: usize,
+    deepest: usize,
+    /// The power operators of the formula
+    powers: usize,
+    /// The levels of the node that was parsed last
+    height: usize,
 }
+
+/// How deep the parentheses and braces of a formula are nested.
+fn nesting_of(formula: &str) -> usize {
+    let (mut depth, mut deepest, mut quote) = (0usize, 0, None);
+    for c in formula.chars() {
+        match (quote, c) {
+            (Some(open), _) if open == c => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'') => quote = Some(c),
+            (None, '(' | '{') => {
+                depth += 1;
+                deepest = deepest.max(depth);
+            }
+            (None, ')' | '}') => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    deepest
+}
+
+/// How deep an expression may be nested in others, by parentheses, functions,
+/// arrays and lambdas. Excel has 64 levels of functions.
+const MAX_NESTING: usize = 256;
+
+/// The levels that the tree of a formula may have. An operator has those of
+/// what is left of it and its own, so this is also how many may follow one
+/// another: as many as fit the 8,192 characters of a formula in Excel.
+const MAX_HEIGHT: usize = 4096;
 
 pub fn new_parser_english<'a>(
     worksheets: Vec<String>,
@@ -331,6 +540,10 @@ impl<'a> Parser<'a> {
             language,
             expecting_here: vec![ExpectedTokens::Other],
             trailing_name: None,
+            nesting: 0,
+            deepest: 0,
+            powers: 0,
+            height: 0,
         }
     }
     pub fn set_lexer_mode(&mut self, mode: lexer::LexerMode) {
@@ -425,6 +638,8 @@ impl<'a> Parser<'a> {
         // At the top level a formula may start with an expression or a range.
         self.expecting_here = vec![ExpectedTokens::Range, ExpectedTokens::Other];
         self.trailing_name = None;
+        self.deepest = 0;
+        self.powers = 0;
         let node = self.parse_expr();
         if let Node::ParseErrorKind { .. } = node {
             return node;
@@ -438,6 +653,16 @@ impl<'a> Parser<'a> {
                 position: err.position,
                 message: err.message,
             };
+        }
+        if self.height > SHARED_LEVELS && !is_to_be_had() {
+            return self.too_deep();
+        }
+        // The text a formula is kept as has parentheses about what is on both
+        // sides of a power, `(1^2)^3` for `1^2^3`, and is to be read again
+        if self.deepest + 2 * self.powers > MAX_NESTING
+            && nesting_of(&to_rc_format(&node)) >= MAX_NESTING
+        {
+            return self.too_deep();
         }
         node
     }
@@ -536,17 +761,56 @@ impl<'a> Parser<'a> {
         None
     }
 
+    /// The error of a formula with more levels than it may have.
+    fn too_deep(&self) -> Node {
+        Node::ParseErrorKind {
+            formula: self.lexer.get_formula(),
+            expecting: vec![ExpectedTokens::Other],
+            position: self.lexer.get_position() as usize,
+            message: "The formula is nested too deeply".to_string(),
+        }
+    }
+
+    /// The node `t` with another on top of it and of the node that was parsed
+    /// last. `height` is that of `t`, and then of the new one.
+    fn grow(&mut self, height: &mut usize) -> Result<(), Node> {
+        *height = self.height.max(*height) + 1;
+        self.height = *height;
+        if *height > MAX_HEIGHT {
+            return Err(self.too_deep());
+        }
+        Ok(())
+    }
+
     fn parse_expr(&mut self) -> Node {
+        if is_low() {
+            return with_room(|| self.parse_expr());
+        }
+        if self.nesting >= MAX_NESTING || matches!(room(), Room::None) {
+            return self.too_deep();
+        }
+        self.nesting += 1;
+        self.deepest = self.deepest.max(self.nesting);
+        let node = self.parse_comparison();
+        self.nesting -= 1;
+        node
+    }
+
+    fn parse_comparison(&mut self) -> Node {
         let mut t = self.parse_concat();
         if let Node::ParseErrorKind { .. } = t {
             return t;
         }
+        let mut height = self.height;
         let mut next_token = self.lexer.peek_token();
         while let TokenType::Compare(op) = next_token {
             self.lexer.advance_token();
             let p = self.parse_concat();
             if let Node::ParseErrorKind { .. } = p {
                 return p;
+            }
+            if let Err(error) = self.grow(&mut height) {
+                return error;
             }
             t = Node::CompareKind {
                 kind: op,
@@ -563,12 +827,16 @@ impl<'a> Parser<'a> {
         if let Node::ParseErrorKind { .. } = t {
             return t;
         }
+        let mut height = self.height;
         let mut next_token = self.lexer.peek_token();
         while next_token == TokenType::And {
             self.lexer.advance_token();
             let p = self.parse_term();
             if let Node::ParseErrorKind { .. } = p {
                 return p;
+            }
+            if let Err(error) = self.grow(&mut height) {
+                return error;
             }
             t = Node::OpConcatenateKind {
                 left: Box::new(t),
@@ -584,12 +852,16 @@ impl<'a> Parser<'a> {
         if let Node::ParseErrorKind { .. } = t {
             return t;
         }
+        let mut height = self.height;
         let mut next_token = self.lexer.peek_token();
         while let TokenType::Addition(op) = next_token {
             self.lexer.advance_token();
             let p = self.parse_factor();
             if let Node::ParseErrorKind { .. } = p {
                 return p;
+            }
+            if let Err(error) = self.grow(&mut height) {
+                return error;
             }
             t = Node::OpSumKind {
                 kind: op,
@@ -607,12 +879,16 @@ impl<'a> Parser<'a> {
         if let Node::ParseErrorKind { .. } = t {
             return t;
         }
+        let mut height = self.height;
         let mut next_token = self.lexer.peek_token();
         while let TokenType::Product(op) = next_token {
             self.lexer.advance_token();
             let p = self.parse_prod();
             if let Node::ParseErrorKind { .. } = p {
                 return p;
+            }
+            if let Err(error) = self.grow(&mut height) {
+                return error;
             }
             t = Node::OpProductKind {
                 kind: op,
@@ -629,12 +905,17 @@ impl<'a> Parser<'a> {
         if let Node::ParseErrorKind { .. } = t {
             return t;
         }
+        let mut height = self.height;
         let mut next_token = self.lexer.peek_token();
         while next_token == TokenType::Power {
             self.lexer.advance_token();
+            self.powers += 1;
             let p = self.parse_power();
             if let Node::ParseErrorKind { .. } = p {
                 return p;
+            }
+            if let Err(error) = self.grow(&mut height) {
+                return error;
             }
             t = Node::OpPowerKind {
                 left: Box::new(t),
@@ -663,7 +944,11 @@ impl<'a> Parser<'a> {
         if let Node::ParseErrorKind { .. } = t {
             return t;
         }
+        let mut height = self.height;
         for _ in 0..minus_count {
+            if let Err(error) = self.grow(&mut height) {
+                return error;
+            }
             t = Node::UnaryKind {
                 kind: token::OpUnary::Minus,
                 right: Box::new(t),
@@ -672,6 +957,9 @@ impl<'a> Parser<'a> {
         next_token = self.lexer.peek_token();
         while next_token == TokenType::Percent {
             self.lexer.advance_token();
+            if let Err(error) = self.grow(&mut height) {
+                return error;
+            }
             t = Node::UnaryKind {
                 kind: token::OpUnary::Percentage,
                 right: Box::new(t),
@@ -686,12 +974,16 @@ impl<'a> Parser<'a> {
         if let Node::ParseErrorKind { .. } = t {
             return t;
         }
+        let mut height = self.height;
         let next_token = self.lexer.peek_token();
         if next_token == TokenType::Colon {
             self.lexer.advance_token();
             let p = self.parse_primary();
             if let Node::ParseErrorKind { .. } = p {
                 return p;
+            }
+            if let Err(error) = self.grow(&mut height) {
+                return error;
             }
             return Node::OpRangeKind {
                 left: Box::new(t),
@@ -804,6 +1096,7 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_primary(&mut self) -> Node {
+        self.height = 0;
         let next_token = self.lexer.next_token();
         match next_token {
             TokenType::LeftParenthesis => {
@@ -1504,6 +1797,8 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_function_args(&mut self, fn_name: &str) -> Result<Vec<Node>, Node> {
+        // That of a LAMBDA when it is called
+        let mut height = self.height;
         let arg_separator_token = &self.get_argument_separator_token();
         let mut args: Vec<Node> = Vec::new();
         let mut next_token = self.lexer.peek_token();
@@ -1519,6 +1814,7 @@ impl<'a> Parser<'a> {
             if let Node::ParseErrorKind { .. } = t {
                 return Err(t);
             }
+            height = height.max(self.height);
             args.push(t);
         }
         next_token = self.lexer.peek_token();
@@ -1532,16 +1828,18 @@ impl<'a> Parser<'a> {
                 next_token = arg_separator_token.clone();
             } else if self.lexer.peek_token() == TokenType::RightParenthesis {
                 args.push(Node::EmptyArgKind);
-                return Ok(args);
+                break;
             } else {
                 let p = self.parse_expr();
                 if let Node::ParseErrorKind { .. } = p {
                     return Err(p);
                 }
+                height = height.max(self.height);
                 next_token = self.lexer.peek_token();
                 args.push(p);
             }
         }
+        self.grow(&mut height)?;
         Ok(args)
     }
 

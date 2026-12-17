@@ -1,3 +1,4 @@
+use crate::stack::{is_low, with_room};
 use crate::{
     expressions::{parser::Node, token::OpProduct, types::CellReferenceIndex},
     formatter::parser::{ParsePart, Parser},
@@ -106,6 +107,9 @@ impl<'a> Model<'a> {
         node: &Node,
         cell: &CellReferenceIndex,
     ) -> Option<Units> {
+        if is_low() {
+            return with_room(|| self.compute_node_units(node, cell));
+        }
         match node {
             Node::ReferenceKind {
                 sheet_name: _,

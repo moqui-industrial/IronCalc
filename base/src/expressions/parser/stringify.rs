@@ -6,6 +6,7 @@ use crate::expressions::token::{OpSum, OpUnary};
 use crate::functions::Function;
 use crate::language::{get_language, Language};
 use crate::locale::{get_locale, Locale};
+use crate::stack::{is_low, with_room};
 use crate::{expressions::types::CellReferenceRC, number_format::to_excel_precision_str};
 
 pub enum DisplaceData {
@@ -170,7 +171,7 @@ enum NameBinding {
 pub(crate) fn visit_free_names(
     node: &mut Node,
     bound: &mut Vec<String>,
-    visit: &mut dyn FnMut(&mut String, NameUse),
+    visit: &mut (dyn FnMut(&mut String, NameUse) + Send),
 ) {
     visit_names(node, bound, &mut |name, binding| {
         if let NameBinding::Free(name_use) = binding {
@@ -192,8 +193,11 @@ pub(crate) fn visit_free_names(
 fn visit_names(
     node: &mut Node,
     bound: &mut Vec<String>,
-    visit: &mut dyn FnMut(&mut String, NameBinding),
+    visit: &mut (dyn FnMut(&mut String, NameBinding) + Send),
 ) {
+    if is_low() {
+        return with_room(|| visit_names(node, bound, visit));
+    }
     match node {
         Node::NamedVariableKind { name, .. } => {
             if bound.contains(name) {
@@ -614,6 +618,18 @@ fn stringify(
     locale: &Locale,
     language: &Language,
 ) -> String {
+    if is_low() {
+        return with_room(|| {
+            stringify(
+                node,
+                context,
+                displace_data,
+                export_to_excel,
+                locale,
+                language,
+            )
+        });
+    }
     use self::Node::*;
     match node {
         BooleanKind(value) => {
@@ -1339,6 +1355,9 @@ fn stringify(
 }
 
 pub(crate) fn rename_sheet_in_node(node: &mut Node, sheet_index: u32, new_name: &str) {
+    if is_low() {
+        return with_room(|| rename_sheet_in_node(node, sheet_index, new_name));
+    }
     match node {
         // Rename
         Node::ReferenceKind {
@@ -1474,6 +1493,9 @@ pub(crate) fn rename_defined_name_in_node(
     scope: Option<u32>,
     new_name: &str,
 ) {
+    if is_low() {
+        return with_room(|| rename_defined_name_in_node(node, name, scope, new_name));
+    }
     match node {
         // Rename
         Node::DefinedNameKind {

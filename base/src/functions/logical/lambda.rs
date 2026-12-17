@@ -9,21 +9,9 @@ use crate::{
 };
 
 use super::r#let::assign_variable_ids;
-use crate::evaluation::{stack_address, LambdaCalls};
 
 /// How deep the calls of lambdas in one formula may go, as in Excel.
 const MAX_LAMBDA_CALLS: usize = 1024;
-/// The stack that lambdas may take of the thread that evaluates: some tens of
-/// calls, and less than is left of the smallest common stack (2 MB) by what
-/// evaluates the formula.
-#[cfg(not(target_arch = "wasm32"))]
-const LAMBDA_STACK: usize = 256 * 1024;
-#[cfg(target_arch = "wasm32")]
-const LAMBDA_STACK: usize = 512 * 1024;
-/// The stack of the calls below those, reserved and not taken until it is used,
-/// and what is spared of it for the call that finds it full.
-const APART_STACK: usize = 64 * 1024 * 1024;
-const APART_SPARE: usize = 2 * 1024 * 1024;
 
 impl<'a> Model<'a> {
     /// Evaluates the body of a named lambda with the given call-site argument nodes.
@@ -84,52 +72,18 @@ impl<'a> Model<'a> {
     }
 
     /// The value of the body of a lambda that is called. A lambda may call
-    /// itself, and each call takes stack: with more of it than `LAMBDA_STACK`
-    /// the body goes on with a stack of its own, and a lambda that calls itself
-    /// more than `MAX_LAMBDA_CALLS` deep, or past that stack, is an error.
+    /// itself, and more than `MAX_LAMBDA_CALLS` deep that is an error.
     fn evaluate_body(&mut self, body: &Node, cell: CellReferenceIndex) -> CalcResult {
-        let here = stack_address();
-        let calls = self.evaluation.lambda_calls;
-        if calls.depth == 0 {
-            self.evaluation.lambda_calls.base = here;
+        if self.evaluation.lambda_depth >= MAX_LAMBDA_CALLS {
+            return CalcResult::new_error(
+                Error::NUM,
+                cell,
+                "A LAMBDA calls itself too many times".to_string(),
+            );
         }
-        let used = self.evaluation.lambda_calls.base.abs_diff(here);
-        if calls.depth >= MAX_LAMBDA_CALLS || calls.apart && used > APART_STACK - APART_SPARE {
-            return too_many_calls(cell);
-        }
-        self.evaluation.lambda_calls.depth += 1;
-        let result = if used > LAMBDA_STACK && !calls.apart {
-            self.evaluate_body_apart(body, cell)
-        } else {
-            self.evaluate_node_in_context(body, cell)
-        };
-        self.evaluation.lambda_calls = LambdaCalls {
-            depth: calls.depth,
-            ..self.evaluation.lambda_calls
-        };
-        result
-    }
-
-    /// The body evaluated on a thread of its own, for its stack. Where there
-    /// are no threads it is an error.
-    fn evaluate_body_apart(&mut self, body: &Node, cell: CellReferenceIndex) -> CalcResult {
-        let calls = self.evaluation.lambda_calls;
-        self.evaluation.lambda_calls.apart = true;
-        let result = std::thread::scope(|scope| {
-            let evaluate = || {
-                self.evaluation.lambda_calls.base = stack_address();
-                self.evaluate_node_in_context(body, cell)
-            };
-            let thread = std::thread::Builder::new()
-                .stack_size(APART_STACK)
-                .spawn_scoped(scope, evaluate);
-            match thread.map(|thread| thread.join()) {
-                Ok(Ok(result)) => result,
-                Ok(Err(panic)) => std::panic::resume_unwind(panic),
-                Err(_) => too_many_calls(cell),
-            }
-        });
-        self.evaluation.lambda_calls = calls;
+        self.evaluation.lambda_depth += 1;
+        let result = self.evaluate_node_in_context(body, cell);
+        self.evaluation.lambda_depth -= 1;
         result
     }
 
@@ -220,14 +174,6 @@ impl<'a> Model<'a> {
         self.lambdas.insert(id, (parameters, body));
         CalcResult::Lambda(id)
     }
-}
-
-fn too_many_calls(cell: CellReferenceIndex) -> CalcResult {
-    CalcResult::new_error(
-        Error::NUM,
-        cell,
-        "A LAMBDA calls itself too many times".to_string(),
-    )
 }
 
 fn check_arg_count(

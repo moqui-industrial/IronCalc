@@ -1,4 +1,5 @@
 use crate::functions::Function;
+use crate::stack::{is_low, with_room};
 
 use super::Node;
 
@@ -99,6 +100,9 @@ pub fn add_implicit_intersection(node: &mut Node, add: bool) {
 }
 
 fn add_implicit_intersection_to_ranges(node: &mut Node, add: bool) {
+    if is_low() {
+        return with_room(|| add_implicit_intersection_to_ranges(node, add));
+    }
     match node {
         Node::BooleanKind(_)
         | Node::NumberKind(_)
@@ -260,6 +264,9 @@ fn add_implicit_intersection_to_ranges(node: &mut Node, add: bool) {
 /// `add` mirrors the flag in `add_implicit_intersection` and must start `true`
 /// (a formula is evaluated in a scalar context).
 pub fn remove_redundant_implicit_intersection(node: &mut Node, add: bool) {
+    if is_low() {
+        return with_room(|| remove_redundant_implicit_intersection(node, add));
+    }
     match node {
         // Leaves and nodes that never contain a nested implicit intersection.
         Node::BooleanKind(_)
@@ -366,6 +373,9 @@ fn static_analysis_op_nodes(left: &Node, right: &Node) -> StaticResult {
 //  * Range(a, b) if we know it will be a a x b range.
 //  * Unknown if we cannot guaranty either
 pub(crate) fn run_static_analysis_on_node(node: &Node) -> StaticResult {
+    if is_low() {
+        return with_room(|| run_static_analysis_on_node(node));
+    }
     match node {
         Node::BooleanKind(_)
         | Node::NumberKind(_)

@@ -16,6 +16,7 @@ use super::stringify::{displace_coordinates, DisplaceData};
 use super::Node;
 use crate::constants::{LAST_COLUMN, LAST_ROW};
 use crate::expressions::token::Error;
+use crate::stack::{is_low, with_room};
 
 /// The displacement of one formula: what moved in the workbook, and where the
 /// cell that holds the formula was and is. `from` and `to` are the same when
@@ -160,6 +161,9 @@ impl Displacement<'_> {
 /// becomes the range operator on what is left, `#REF!:B4`, as it is when the
 /// formula is written out and read back.
 pub(crate) fn displaced_node(node: &Node, displacement: &Displacement) -> Option<Node> {
+    if is_low() {
+        return with_room(|| displaced_node(node, displacement));
+    }
     use Node::*;
     match node {
         ReferenceKind {

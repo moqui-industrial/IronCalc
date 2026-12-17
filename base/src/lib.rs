@@ -65,6 +65,7 @@ mod merged_cells;
 mod model;
 mod names;
 mod shared_strings;
+mod stack;
 mod styles;
 mod tz;
 mod units;

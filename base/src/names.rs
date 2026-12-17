@@ -2,6 +2,7 @@
 //! the methods of the [`Model`] that list, create, check, update and delete
 //! them.
 
+use crate::stack::{is_low, with_room};
 use bitcode::{Decode, Encode};
 use serde::{Deserialize, Serialize};
 
@@ -261,6 +262,9 @@ impl NamedFunctionCheck {
 /// name (`A1` rather than `Sheet1!A1`), or one to a sheet that does not exist.
 /// A defined name has no sheet of its own, so such references are ambiguous.
 fn has_unqualified_reference(node: &Node) -> bool {
+    if is_low() {
+        return with_room(|| has_unqualified_reference(node));
+    }
     match node {
         Node::ReferenceKind { sheet_name, .. } | Node::RangeKind { sheet_name, .. } => {
             sheet_name.is_none()
