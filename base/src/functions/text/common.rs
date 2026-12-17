@@ -12,6 +12,7 @@ use crate::{
         math_and_trigonometry::array_size::{check_size, size, Building},
         text::util::{lowercase, substitute, text_after, text_before, uppercase_char, Case},
         util::from_wildcard_to_regex,
+        Function,
     },
     model::Model,
     number_format::{number_to_text, to_precision},
@@ -213,7 +214,13 @@ fn substitute_element(
     }
     Ok(ArrayNode::String(match instance_num {
         Some(n) => substitute(&text, &old_text, &new_text, n),
-        None => text.replace(&old_text, &new_text),
+        None => {
+            let found = text.matches(&old_text).count();
+            if text.len() + found * new_text.len() > MORE_THAN_A_TEXT {
+                return Err(Error::VALUE);
+            }
+            text.replace(&old_text, &new_text)
+        }
     }))
 }
 
@@ -323,8 +330,86 @@ fn search(search_for: &str, text: &str, start: usize) -> Option<i32> {
 
 /// Numbers join the concatenation as Excel formats them (`number_to_text`),
 /// not with Rust's `{}` formatting (CONCAT, TEXTJOIN #1665).
-fn concat_number(result: String, value: f64) -> String {
-    result + &number_to_text(value)
+fn concat_number(mut result: String, value: f64) -> String {
+    append(&mut result, &number_to_text(value));
+    result
+}
+
+/// The most characters a text has, which is what a cell holds, counted as
+/// Excel counts them (UTF-16).
+const MAX_TEXT: usize = 32_767;
+/// A text of more bytes than this has more characters than `MAX_TEXT`, so it
+/// comes to `#VALUE!` and need not be built any further.
+const MORE_THAN_A_TEXT: usize = 4 * MAX_TEXT;
+
+/// Adds `text` to `result`, unless that is too long already.
+fn append(result: &mut String, text: &str) {
+    if result.len() <= MORE_THAN_A_TEXT {
+        result.push_str(text);
+    }
+}
+
+fn too_long(text: &str) -> bool {
+    text.len() > MAX_TEXT && text.encode_utf16().count() > MAX_TEXT
+}
+
+/// Whether a function may come to a text longer than the texts it is given.
+pub(crate) fn makes_text(function: &Function) -> bool {
+    matches!(
+        function,
+        Function::Concat
+            | Function::Concatenate
+            | Function::Textjoin
+            | Function::Rept
+            | Function::Substitute
+            | Function::Replace
+            | Function::Replaceb
+            | Function::Regexreplace
+            | Function::Encodeurl
+            | Function::Arraytotext
+            | Function::Valuetotext
+            | Function::Formulatext
+            | Function::Text
+            | Function::Fixed
+            | Function::Dollar
+            | Function::Unichar
+    )
+}
+
+/// `result` with `#VALUE!` in place of a text longer than a cell holds.
+#[inline(never)]
+pub(crate) fn limit_text(result: CalcResult, cell: CellReferenceIndex) -> CalcResult {
+    match result {
+        CalcResult::String(text) if too_long(&text) => {
+            CalcResult::new_error(Error::VALUE, cell, "The text is too long".to_string())
+        }
+        CalcResult::Array(mut rows) => {
+            for value in rows.iter_mut().flatten() {
+                if matches!(value, ArrayNode::String(text) if too_long(text)) {
+                    *value = ArrayNode::Error(Error::VALUE);
+                }
+            }
+            CalcResult::Array(rows)
+        }
+        other => other,
+    }
+}
+
+/// The texts that TEXTJOIN puts together, no more of them than show that the
+/// result is too long.
+#[derive(Default)]
+struct Texts {
+    texts: Vec<String>,
+    bytes: usize,
+}
+
+impl Texts {
+    fn push(&mut self, text: String) {
+        if self.bytes <= MORE_THAN_A_TEXT {
+            self.bytes += text.len();
+            self.texts.push(text);
+        }
+    }
 }
 
 impl<'a> Model<'a> {
@@ -332,16 +417,16 @@ impl<'a> Model<'a> {
         let mut result = "".to_string();
         for arg in args {
             match self.evaluate_node_in_context(arg, cell) {
-                CalcResult::String(value) => result = format!("{result}{value}"),
+                CalcResult::String(value) => append(&mut result, &value),
                 CalcResult::Number(value) => {
                     result = concat_number(result, value);
                 }
                 CalcResult::EmptyCell | CalcResult::EmptyArg => {}
                 CalcResult::Boolean(value) => {
                     if value {
-                        result = format!("{result}TRUE");
+                        append(&mut result, "TRUE");
                     } else {
-                        result = format!("{result}FALSE");
+                        append(&mut result, "FALSE");
                     }
                 }
                 error @ CalcResult::Error { .. } => return error,
@@ -361,14 +446,14 @@ impl<'a> Model<'a> {
                                 column,
                             }) {
                                 CalcResult::String(value) => {
-                                    result = format!("{result}{value}");
+                                    append(&mut result, &value);
                                 }
                                 CalcResult::Number(value) => result = concat_number(result, value),
                                 CalcResult::Boolean(value) => {
                                     if value {
-                                        result = format!("{result}TRUE");
+                                        append(&mut result, "TRUE");
                                     } else {
-                                        result = format!("{result}FALSE");
+                                        append(&mut result, "FALSE");
                                     }
                                 }
                                 error @ CalcResult::Error { .. } => return error,
@@ -391,7 +476,7 @@ impl<'a> Model<'a> {
                     for row in array {
                         for node in row {
                             match node {
-                                ArrayNode::String(value) => result.push_str(&value),
+                                ArrayNode::String(value) => append(&mut result, &value),
                                 ArrayNode::Number(value) => result = concat_number(result, value),
                                 ArrayNode::Boolean(value) => {
                                     result.push_str(if value { "TRUE" } else { "FALSE" })
@@ -1046,7 +1131,7 @@ impl<'a> Model<'a> {
             Ok(b) => b,
             Err(error) => return error,
         };
-        let mut values = Vec::new();
+        let mut values = Texts::default();
         for arg in &args[2..] {
             match self.evaluate_node_in_context(arg, cell) {
                 CalcResult::Number(value) => values.push(concat_number(String::new(), value)),
@@ -1161,9 +1246,16 @@ impl<'a> Model<'a> {
         // Excel's ignore_empty skips empty cells and also empty texts, e.g.
         // TEXTJOIN(",", TRUE, IF(A1:A5>2, A1:A5, "")) joins only the matches.
         if ignore_empty {
-            values.retain(|v| !v.is_empty());
+            values.texts.retain(|v| !v.is_empty());
         }
-        let result = values.join(&delimiter);
+        // No more of them than show that the result is too long
+        let fit = if delimiter.is_empty() {
+            values.texts.len()
+        } else {
+            MORE_THAN_A_TEXT / delimiter.len() + 2
+        };
+        values.texts.truncate(fit);
+        let result = values.texts.join(&delimiter);
         CalcResult::String(result)
     }
 

@@ -20,7 +20,7 @@ pub(crate) mod math_and_trigonometry;
 mod spill_functions;
 mod statistical;
 mod subtotal;
-mod text;
+pub(crate) mod text;
 pub(crate) mod util;
 mod xlookup;
 

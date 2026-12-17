@@ -30,7 +30,10 @@ use crate::{
         format::{format_number, parse_formatted_number},
         lexer::is_likely_date_number_format,
     },
-    functions::math_and_trigonometry::array_size::too_big,
+    functions::{
+        math_and_trigonometry::array_size::too_big,
+        text::{limit_text, makes_text},
+    },
     implicit_intersection::implicit_intersection,
     language::{get_default_language, get_language, Language},
     locale::{get_default_locale, get_locale, Locale},
@@ -761,6 +764,9 @@ impl<'a> Model<'a> {
         }
     }
 
+    /// The value of a node of the formula of `cell`. A text that the formula
+    /// makes is no longer than a cell holds: `#VALUE!` in its place, as in
+    /// Excel. One that it reads is as long as it is.
     pub(crate) fn evaluate_node_in_context(
         &mut self,
         node: &Node,
@@ -851,7 +857,9 @@ impl<'a> Model<'a> {
                     },
                 }
             }
-            OpConcatenateKind { left, right } => self.handle_concatenate(left, right, cell),
+            OpConcatenateKind { left, right } => {
+                limit_text(self.handle_concatenate(left, right, cell), cell)
+            }
             OpProductKind { kind, left, right } => match kind {
                 OpProduct::Times => {
                     self.handle_arithmetic(left, right, cell, &|f1, f2| Ok(f1 * f2))
@@ -869,7 +877,10 @@ impl<'a> Model<'a> {
                 if kind.is_volatile() {
                     self.record_volatile();
                 }
-                let result = self.evaluate_function(kind, args, cell);
+                let mut result = self.evaluate_function(kind, args, cell);
+                if makes_text(kind) {
+                    result = limit_text(result, cell);
+                }
                 // A reference made by the function, as INDIRECT and OFFSET
                 // make them, is read as what it came to
                 if kind.returns_reference() {
