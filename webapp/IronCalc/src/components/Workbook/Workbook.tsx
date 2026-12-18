@@ -90,7 +90,7 @@ const Workbook = (
     message: string;
   } | null>(null);
   const [isFormatPickerOpen, setFormatPickerOpen] = useState(false);
-  const [isDrawerOpen, setDrawerOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerWidth, setDrawerWidth] = useState(DEFAULT_DRAWER_WIDTH);
   const [drawerType, setDrawerType] = useState<DrawerType>("namedRanges");
   // The cell the link dialog operates on (null when the dialog is closed)
@@ -100,17 +100,32 @@ const Workbook = (
     column: number;
   } | null>(null);
 
+  // The column of the autofilter whose header button was clicked: the filter
+  // drawer shows it. The id tells apart two clicks on the same button.
+  const [autoFilterFocus, setAutoFilterFocus] = useState<{
+    column: number;
+    id: number;
+  } | null>(null);
+
   const openDrawer = useCallback((type: DrawerType) => {
     setDrawerType(type);
     setDrawerOpen(true);
   }, []);
+
+  // The filter drawer changes the sheet: it is not shown if the workbook is (or
+  // becomes) read-only
+  const isDrawerOpen = drawerOpen && (canEdit || drawerType !== "autoFilter");
+
+  // While the filter drawer is open the sheet outlines the range of its filter
+  const isAutoFilterOpen = isDrawerOpen && drawerType === "autoFilter";
+  workbookState.setAutoFilterHighlighted(isAutoFilterOpen);
 
   const worksheets = model.getWorksheetsProperties();
   const info = worksheets.map(
     ({ name, color, sheet_id, state }: WorksheetProperties) => {
       return {
         name,
-        color: model.resolveColor(color) || "var(--palette-common-white)",
+        color: model.resolveColor(color),
         sheetId: sheet_id,
         state,
       };
@@ -693,8 +708,19 @@ const Workbook = (
     onBold: actions.toggleBold,
     onItalic: actions.toggleItalic,
     onUnderline: actions.toggleUnderline,
+    onInsertLink: actions.openLinkDialog,
     onNavigationToEdge: (direction: NavigationKey): void => {
       model.onNavigateToEdgeInDirection(direction);
+      setRedrawId((id) => id + 1);
+    },
+    onExpandAreaSelectedToEdge: (
+      key: "ArrowRight" | "ArrowLeft" | "ArrowUp" | "ArrowDown",
+    ): void => {
+      model.onExpandSelectedRangeToEdge(key);
+      setRedrawId((id) => id + 1);
+    },
+    onNavigateToSheetCorner: (end: boolean, extend: boolean): void => {
+      model.onNavigateToSheetCorner(end, extend);
       setRedrawId((id) => id + 1);
     },
     onPageDown: (): void => {
@@ -1140,6 +1166,8 @@ const Workbook = (
           isConditionalFormattingOpen={
             isDrawerOpen && drawerType === "conditionalFormatting"
           }
+          onOpenAutoFilter={() => openDrawer("autoFilter")}
+          isAutoFilterOpen={isAutoFilterOpen}
           onOpenNamedStyles={actions.openNamedStyles}
           isNamedStylesOpen={isDrawerOpen && drawerType === "namedStyles"}
           onOpenNamedFunctions={actions.openNamedFunctions}
@@ -1181,6 +1209,17 @@ const Workbook = (
           ref={worksheetRef}
           canEdit={canEdit && canEditFormula}
           actions={actions}
+          onAutoFilterButton={
+            canEdit
+              ? (column: number): void => {
+                  setAutoFilterFocus((focus) => ({
+                    column,
+                    id: (focus?.id ?? 0) + 1,
+                  }));
+                  openDrawer("autoFilter");
+                }
+              : undefined
+          }
           onEditLink={
             canEdit
               ? (row: number, column: number): void => {
@@ -1279,6 +1318,7 @@ const Workbook = (
           return getFullRangeToString(selectedView, worksheetNames);
         }}
         drawerType={drawerType}
+        autoFilterFocus={autoFilterFocus}
         themes={themes}
         currentTheme={model.getTheme()}
         onThemePicked={handleThemePicked}

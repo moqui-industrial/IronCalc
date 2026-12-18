@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use crate::expressions::lexer::LexerMode;
 use crate::expressions::parser::stringify::{to_rc_format, to_string_displaced, DisplaceData};
-use crate::expressions::parser::Node;
+use crate::expressions::parser::{Node, ParseError};
 use crate::expressions::types::CellReferenceRC;
 use crate::language::get_default_language;
 use crate::locale::get_default_locale;
@@ -121,12 +121,12 @@ fn test_parser_bad_formula() {
     };
     let t = parser.parse("#Value", &cell_reference);
     match &t {
-        Node::ParseErrorKind {
+        Node::ParseErrorKind(ParseError {
             formula,
             message,
             position,
             ..
-        } => {
+        }) => {
             assert_eq!(formula, "#Value");
             assert_eq!(message, "Unexpected token: 'Spill'");
             assert_eq!(*position, 0);
@@ -151,12 +151,12 @@ fn test_parser_bad_formula_1() {
     };
     let t = parser.parse("<5", &cell_reference);
     match &t {
-        Node::ParseErrorKind {
+        Node::ParseErrorKind(ParseError {
             formula,
             message,
             position,
             ..
-        } => {
+        }) => {
             assert_eq!(formula, "<5");
             assert_eq!(message, "Unexpected token: 'COMPARE'");
             assert_eq!(*position, 0);
@@ -181,12 +181,12 @@ fn test_parser_bad_formula_2() {
     };
     let t = parser.parse("*5", &cell_reference);
     match &t {
-        Node::ParseErrorKind {
+        Node::ParseErrorKind(ParseError {
             formula,
             message,
             position,
             ..
-        } => {
+        }) => {
             assert_eq!(formula, "*5");
             assert_eq!(message, "Unexpected token: 'PRODUCT'");
             assert_eq!(*position, 0);
@@ -211,12 +211,12 @@ fn test_parser_bad_formula_3() {
     };
     let t = parser.parse("SUM(#VALVE!)", &cell_reference);
     match &t {
-        Node::ParseErrorKind {
+        Node::ParseErrorKind(ParseError {
             formula,
             message,
             position,
             ..
-        } => {
+        }) => {
             assert_eq!(formula, "SUM(#VALVE!)");
             assert_eq!(message, "Unexpected token: 'Spill'");
             assert_eq!(*position, 0);
@@ -543,12 +543,114 @@ fn test_parser_trailing_tokens_are_an_error() {
         row: 1,
         column: 1,
     };
-    for formula in ["1+1 2", "SUM(1,2))", "1,2", "A1 A2", "(1+1 2)"] {
+    // `A1 A2` and `1,2` are not among them: the space between two references
+    // is the intersection operator, and the comma is the union operator
+    for formula in ["1+1 2", "SUM(1,2))", "1,2)", "1,", "1 A2", "(1+1 2)"] {
         let t = parser.parse(formula, &cell_reference);
         match &t {
-            Node::ParseErrorKind { formula: f, .. } => assert_eq!(f, formula),
+            Node::ParseErrorKind(error) => assert_eq!(error.formula, formula),
             _ => panic!("Expected error in formula: {formula}"),
         }
         assert_eq!(to_rc_format(&t), formula);
     }
+}
+
+#[test]
+fn test_parser_errors_any_case() {
+    let worksheets = vec!["Sheet1".to_string()];
+    let mut parser = new_parser(worksheets, vec![], HashMap::new());
+    let cell_reference = CellReferenceRC {
+        sheet: "Sheet1".to_string(),
+        row: 1,
+        column: 1,
+    };
+    let formulas = vec![
+        Formula {
+            initial: "#ref!",
+            expected: "#REF!",
+        },
+        Formula {
+            initial: "#n/a",
+            expected: "#N/A",
+        },
+        Formula {
+            initial: "#div/0!+1",
+            expected: "#DIV/0!+1",
+        },
+        Formula {
+            initial: "IFERROR(#Value!, 2)",
+            expected: "IFERROR(#VALUE!,2)",
+        },
+        Formula {
+            initial: "{1,#num!}",
+            expected: "{1,#NUM!}",
+        },
+    ];
+    for formula in formulas {
+        let t = parser.parse(formula.initial, &cell_reference);
+        assert!(
+            !matches!(t, Node::ParseErrorKind(_)),
+            "{}: {t:?}",
+            formula.initial
+        );
+        assert_eq!(
+            to_english_localized_string(&t, &cell_reference),
+            formula.expected
+        );
+    }
+}
+
+// Sheet names are case-insensitive: a reference resolves to the sheet and is
+// written back as the sheet is called
+#[test]
+fn test_parser_sheet_name_any_case() {
+    let worksheets = vec!["Sheet1".to_string(), "My Data".to_string()];
+    let mut parser = new_parser(worksheets, vec![], HashMap::new());
+    let cell_reference = CellReferenceRC {
+        sheet: "Sheet1".to_string(),
+        row: 1,
+        column: 1,
+    };
+    let formulas = vec![
+        Formula {
+            initial: "sheet1!A1",
+            expected: "Sheet1!A1",
+        },
+        Formula {
+            initial: "SHEET1!$B$2",
+            expected: "Sheet1!$B$2",
+        },
+        Formula {
+            initial: "SUM(sheet1!A1:B3)",
+            expected: "SUM(Sheet1!A1:B3)",
+        },
+        Formula {
+            initial: "'my data'!C3",
+            expected: "'My Data'!C3",
+        },
+        Formula {
+            initial: "'MY DATA'!C:C",
+            expected: "'My Data'!C:C",
+        },
+    ];
+    for formula in formulas {
+        let t = parser.parse(formula.initial, &cell_reference);
+        assert!(
+            !matches!(
+                t,
+                Node::ParseErrorKind(_)
+                    | Node::WrongReferenceKind { .. }
+                    | Node::WrongRangeKind { .. }
+            ),
+            "{}: {t:?}",
+            formula.initial
+        );
+        assert_eq!(
+            to_english_localized_string(&t, &cell_reference),
+            formula.expected
+        );
+    }
+    // A sheet that does not exist in any case is still a wrong reference
+    let t = parser.parse("Sheet3!A1", &cell_reference);
+    assert!(matches!(t, Node::WrongReferenceKind { .. }), "{t:?}");
 }

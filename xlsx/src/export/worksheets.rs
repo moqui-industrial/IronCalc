@@ -37,7 +37,9 @@ use ironcalc_base::{
     types::{ArrayKind, Cell, FormulaValue, Link, SpillValue, Worksheet},
 };
 
+use crate::export::auto_filter::get_auto_filter_xml;
 use crate::export::conditional_formatting::get_conditional_formatting_xml;
+use crate::export::styles_util::get_color_xml;
 
 use super::{
     escape::escape_xml, value_metadata::get_value_metadata_attribute,
@@ -813,9 +815,19 @@ pub(crate) fn get_worksheet_xml(
 
     let hyperlinks_section = get_hyperlinks_section(worksheet);
 
+    // The tab colour is read on import (`load_sheet_color`); without this it
+    // was lost on every save. `<sheetPr>` comes first in a worksheet.
+    let sheet_pr = match get_color_xml(&worksheet.color, "tabColor") {
+        tab_color if tab_color.is_empty() => String::new(),
+        tab_color => format!("<sheetPr>{tab_color}</sheetPr>"),
+    };
+
+    let auto_filter_section = get_auto_filter_xml(&worksheet.auto_filter);
+
     format!(
         "{XML_DECLARATION}\
 <worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">\
+  {sheet_pr}\
   <dimension ref=\"{dimension}\"/>\
   <sheetViews>\
     <sheetView workbookViewId=\"0\"{show_grid_lines}{tab_selected}{sheet_view_top_left_cell}>\
@@ -826,6 +838,7 @@ pub(crate) fn get_worksheet_xml(
   <sheetData>\
   {sheet_data}\
   </sheetData>\
+  {auto_filter_section}\
   {merge_cells_section}\
   {cf_sections}\
   {hyperlinks_section}\

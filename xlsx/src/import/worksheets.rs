@@ -12,14 +12,14 @@ use std::{
 use super::xml::XmlNode;
 use ironcalc_base::{
     expressions::{
-        parser::{stringify::to_rc_format, DefinedNameS},
+        parser::{stringify::to_stored_formula, DefinedNameS},
         token::{get_error_by_english_name, Error},
         types::CellReferenceRC,
         utils::{column_to_number, is_valid_column_number, is_valid_row, parse_reference_a1},
     },
     types::{
         ArrayKind, Cell, Col, Color, Comment, DefinedName, Dxf, FormulaValue, Link, MergedCell,
-        SheetState, SpillValue, Table, Theme, Worksheet,
+        SheetState, SpillValue, StoredFormula, Table, Theme, Worksheet,
     },
 };
 use thiserror::Error;
@@ -27,11 +27,12 @@ use thiserror::Error;
 use crate::error::XlsxError;
 
 use super::{
+    auto_filter::load_auto_filter,
     conditional_formatting::load_conditional_formatting,
     shared_strings::{decode_xlsx_escapes, SharedStringTable},
     sheet_data::{read_sheet_data, SheetDataXml},
     tables::load_table,
-    util::{get_attribute, get_bool_false, get_color},
+    util::{get_attribute, get_bool_false, get_color, resolve_target},
     value_metadata::ValueMetadata,
 };
 
@@ -47,6 +48,8 @@ pub(crate) struct WorkbookXML {
     pub(crate) defined_names: Vec<DefinedName>,
     /// `workbookPr/@date1904`: the file uses the 1904 date system
     pub(crate) date1904: bool,
+    /// `calcPr/@fullCalcOnLoad`: recalculate the workbook when it is opened
+    pub(crate) full_calc_on_load: bool,
 }
 
 pub(crate) struct Relationship {
@@ -355,9 +358,9 @@ fn load_comments<R: Read + std::io::Seek>(
             let text = comment
                 .descendants()
                 .filter(|n| n.has_tag_name("t"))
-                .map(|n| n.text().unwrap().to_string())
-                .collect::<Vec<String>>()
-                .join("");
+                // An empty `<t/>` has no text: it contributes nothing
+                .filter_map(|n| n.text())
+                .collect::<String>();
             let cell_ref = get_attribute(comment, "ref")?.to_string();
             // TODO: Read author_name from the list of authors
             let author_name = "".to_string();
@@ -435,7 +438,7 @@ pub(super) fn from_a1_to_rc(
     parser: &mut Parser,
     context: String,
     is_array_formula: bool,
-) -> Result<String, XlsxError> {
+) -> Result<StoredFormula, XlsxError> {
     let cell_reference =
         parse_reference(&context).map_err(|error| XlsxError::Xml(error.to_string()))?;
     let mut t = parser.parse(&formula, &cell_reference);
@@ -443,7 +446,8 @@ pub(super) fn from_a1_to_rc(
         add_implicit_intersection(&mut t, true);
     }
 
-    Ok(to_rc_format(&t))
+    // The formulas of an xlsx file are in English
+    Ok(to_stored_formula(&t, "en", "en"))
 }
 
 /// The index of a formula among the shared formulas of the sheet being read,
@@ -451,9 +455,9 @@ pub(super) fn from_a1_to_rc(
 /// that a sheet with many different formulas is not searched from the start
 /// for every one of them; placeholders are not in it.
 pub(super) fn find_or_add_formula(
-    formula: String,
-    shared_formulas: &mut Vec<String>,
-    lookup: &mut HashMap<String, i32>,
+    formula: StoredFormula,
+    shared_formulas: &mut Vec<StoredFormula>,
+    lookup: &mut HashMap<StoredFormula, i32>,
 ) -> i32 {
     if let Some(index) = lookup.get(&formula) {
         return *index;
@@ -686,12 +690,8 @@ fn load_sheet_rels<R: Read + std::io::Seek>(
     let mut comments = Vec::new();
     // relationship id ("rId4") -> target of the hyperlink
     let mut hyperlinks = HashMap::new();
-    let v: Vec<&str> = path.split("/worksheets/").collect();
-    let mut path = v[0].to_string();
-    path.push_str("/worksheets/_rels/");
-    path.push_str(v[1]);
-    path.push_str(".rels");
-    let file = archive.by_name(&path);
+    let (folder, file_name) = path.rsplit_once('/').unwrap_or(("", path));
+    let file = archive.by_name(&resolve_target(folder, &format!("_rels/{file_name}.rels")));
     if file.is_err() {
         return Ok((comments, hyperlinks));
     }
@@ -704,25 +704,15 @@ fn load_sheet_rels<R: Read + std::io::Seek>(
     for rel in rels {
         let t = get_attribute(rel, "Type")?.to_string();
         if t.ends_with("comments") {
-            let mut target = get_attribute(rel, "Target")?.to_string();
-            // Target="../comments1.xlsx"
-            target.replace_range(..2, v[0]);
-            comments = load_comments(archive, &target)?;
+            // Target="../comments1.xml" or, in openpyxl, "/xl/comments/comment1.xml"
+            let path = resolve_target(folder, get_attribute(rel, "Target")?);
+            comments = load_comments(archive, &path)?;
         } else if t.ends_with("hyperlink") {
             let id = get_attribute(rel, "Id")?.to_string();
             let target = get_attribute(rel, "Target")?.to_string();
             hyperlinks.insert(id, target);
         } else if t.ends_with("table") {
-            let mut target = get_attribute(rel, "Target")?.to_string();
-
-            let path = if let Some(p) = target.strip_prefix('/') {
-                p.to_string()
-            } else {
-                // Target="../table1.xlsx"
-                target.replace_range(..2, v[0]);
-                target
-            };
-
+            let path = resolve_target(folder, get_attribute(rel, "Target")?);
             let table = load_table(archive, &path, sheet_name)?;
             tables.insert(table.name.clone(), table);
         }
@@ -880,7 +870,7 @@ fn get_sheet_view(ws: &XmlNode) -> SheetView {
     // 18.18.53 ST_PaneState (Pane State)
     // frozen, frozenSplit, split
     if pane.len() == 1 {
-        if let Some("frozen") = pane[0].attribute("state") {
+        if let Some("frozen" | "frozenSplit") = pane[0].attribute("state") {
             // TODO: Should we assert that topLeft is consistent?
             // let top_left_cell = pane[0].attribute("topLeftCell").unwrap_or("A1").to_string();
 
@@ -981,6 +971,8 @@ pub(super) fn load_sheet<R: Read + std::io::Seek>(
     let links = load_hyperlinks(ws, &settings.hyperlink_rels)?;
 
     let conditional_formatting = load_conditional_formatting(ws, theme, dxfs)?;
+
+    let auto_filter = load_auto_filter(ws)?;
     // pageSetup
     // <pageSetup orientation="portrait" r:id="rId1"/>
 
@@ -1002,6 +994,7 @@ pub(super) fn load_sheet<R: Read + std::io::Seek>(
         conditional_formatting,
         links,
         drawings: Vec::new(),
+        auto_filter,
     })
 }
 
@@ -1035,12 +1028,7 @@ pub(super) fn load_sheets<R: Read + std::io::Seek>(
     for sheet in &workbook.worksheets {
         let rel = sheet_relationship(rels, &sheet.name, &sheet.id)?;
         if rel.rel_type.ends_with("worksheet") {
-            let path = &rel.target;
-            let path = if let Some(p) = path.strip_prefix('/') {
-                p.to_string()
-            } else {
-                format!("xl/{path}")
-            };
+            let path = resolve_target("xl", &rel.target);
             sheet_rels.insert(
                 &sheet.id,
                 load_sheet_rels(archive, &path, tables, &sheet.name)?,
@@ -1060,12 +1048,7 @@ pub(super) fn load_sheets<R: Read + std::io::Seek>(
         let state = &sheet.state;
         let rel = sheet_relationship(rels, sheet_name, rel_id)?;
         if rel.rel_type.ends_with("worksheet") {
-            let path = &rel.target;
-            let path = if let Some(p) = path.strip_prefix('/') {
-                p.to_string()
-            } else {
-                format!("xl/{path}")
-            };
+            let path = resolve_target("xl", &rel.target);
             let (comments, hyperlink_rels) = sheet_rels
                 .get(rel_id)
                 .ok_or_else(|| XlsxError::Xml("Corrupt XML structure".to_string()))?;
@@ -1103,7 +1086,8 @@ mod tests {
     use crate::import::xml::XmlNode;
 
     use crate::import::worksheets::{
-        get_default_column_width, load_columns, load_hyperlinks, parse_cell_number, parse_reference,
+        get_default_column_width, get_sheet_view, load_columns, load_hyperlinks, parse_cell_number,
+        parse_reference,
     };
 
     #[test]
@@ -1206,5 +1190,53 @@ mod tests {
         assert_eq!(links.get(&(3, 2)), None);
         assert_eq!(links.get(&(4, 2)), None);
         assert_eq!(links.get(&(1, 6)), None);
+    }
+
+    #[test]
+    fn get_sheet_view_imports_frozen_and_frozen_split_panes() {
+        let parse_view = |pane_xml: &str| {
+            let xml = format!(
+                r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+                    <sheetViews>
+                        <sheetView tabSelected="1" workbookViewId="0">
+                            {pane_xml}
+                        </sheetView>
+                    </sheetViews>
+                </worksheet>"#
+            );
+            let doc = XmlNode::parse_str(&xml).unwrap();
+            get_sheet_view(&doc)
+        };
+
+        // Regression for #1826: Excel writes state="frozenSplit" when panes were
+        // split before being frozen.
+        let frozen_split_rows = parse_view(
+            r#"<pane ySplit="2" topLeftCell="A3" activePane="bottomLeft" state="frozenSplit"/>"#,
+        );
+        assert_eq!(frozen_split_rows.frozen_rows, 2);
+        assert_eq!(frozen_split_rows.frozen_columns, 0);
+
+        let frozen_split_both = parse_view(
+            r#"<pane xSplit="3.0" ySplit="2.0" topLeftCell="D3" activePane="bottomRight" state="frozenSplit"/>"#,
+        );
+        assert_eq!(frozen_split_both.frozen_rows, 2);
+        assert_eq!(frozen_split_both.frozen_columns, 3);
+
+        let frozen_both = parse_view(
+            r#"<pane xSplit="3" ySplit="2" topLeftCell="D3" activePane="bottomRight" state="frozen"/>"#,
+        );
+        assert_eq!(frozen_both.frozen_rows, 2);
+        assert_eq!(frozen_both.frozen_columns, 3);
+
+        let split_only = parse_view(
+            r#"<pane xSplit="3" ySplit="2" topLeftCell="D3" activePane="bottomRight" state="split"/>"#,
+        );
+        assert_eq!(split_only.frozen_rows, 0);
+        assert_eq!(split_only.frozen_columns, 0);
+
+        // ECMA-376 default for pane state when omitted is "split".
+        let default_state = parse_view(r#"<pane xSplit="3" ySplit="2"/>"#);
+        assert_eq!(default_state.frozen_rows, 0);
+        assert_eq!(default_state.frozen_columns, 0);
     }
 }

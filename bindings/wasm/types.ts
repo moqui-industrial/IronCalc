@@ -31,12 +31,23 @@ export interface AxisSizes {
   runs: SizeRun[];
 }
 
+// The formatted value of a cell, see `Model.getFormattedCell`. `color` is
+// the color of the number format section (`[Red]`, `[Color10]`, ...) as
+// `#RRGGBB`, missing if the section sets none. It takes precedence over the
+// font color of the cell.
+export interface FormattedCell {
+  text: string;
+  color?: string;
+}
+
 // The formatted value of a non-empty cell in a CellsBlock. `cell_type` is
-// the value `Model.getCellType` returns for the cell.
+// the value `Model.getCellType` returns for the cell. `color` is as in
+// FormattedCell.
 export interface CellText {
   row: number;
   column: number;
   text: string;
+  color?: string;
   cell_type: number;
 }
 
@@ -484,6 +495,60 @@ export interface ConditionalFormattingView {
   range: string;
   cf_rule: CfRule;
   priority: number;
+}
+
+/** A condition of a custom filter.
+ *  If `value` is a number the comparison is numeric, otherwise it is a text
+ *  comparison where `*` and `?` are wildcards. */
+export interface FilterCondition {
+  operator: FilterOperator;
+  value: string;
+}
+
+export type FilterOperator =
+  | "Equal"
+  | "NotEqual"
+  | "GreaterThan"
+  | "GreaterThanOrEqual"
+  | "LessThan"
+  | "LessThanOrEqual";
+
+/** The filter of a column of an autofilter:
+ *  * `Values`: the formatted text of the cell is one of `values` (or the cell is blank and `blanks` is true)
+ *  * `Custom`: the cell satisfies all the conditions (`and` is true) or at least one of them */
+export type Filter =
+  | { type: "Values"; values: string[]; blanks: boolean }
+  | { type: "Custom"; and: boolean; conditions: FilterCondition[] };
+
+export interface FilterColumn {
+  /** 0-based offset of the column from the left of the autofilter range */
+  column: number;
+  filter: Filter;
+}
+
+export interface SortCondition {
+  /** 0-based offset of the column from the left of the autofilter range */
+  column: number;
+  descending: boolean;
+}
+
+/** One of the different values in a column of an autofilter. See getAutoFilterColumnValues. */
+export interface FilterValue {
+  /** The formatted text of the cells. Blank cells are the empty string */
+  value: string;
+  /** All the rows with this value are hidden, and not by the filter of the
+   *  column: other filters hide them or they were hidden by hand */
+  hidden: boolean;
+}
+
+/** The autofilter of a sheet. The filters are not live: setAutoFilter applies
+ *  them and applyAutoFilter applies them again after the cells change. */
+export interface AutoFilter {
+  /** The range including the header row, like "B4:L28" */
+  range: string;
+  sort?: SortCondition | null;
+  /** At most one per column. A row is visible if it satisfies the filters of all the columns */
+  columns: FilterColumn[];
 }
 
 export type IconSetType =

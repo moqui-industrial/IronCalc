@@ -27,6 +27,7 @@
 
 #![warn(clippy::print_stdout)]
 
+pub mod autofilters;
 pub mod builtin_styles;
 pub mod calc_result;
 pub mod cell;
@@ -85,6 +86,7 @@ pub use merged_cells::MergeStructure;
 pub use model::get_milliseconds_since_epoch;
 pub use model::DefinedNameEntry;
 pub use model::FmtSettings;
+pub use model::FormattedCell;
 pub use model::MemoryUsage;
 pub use model::Model;
 pub use model::NamedFunctionCheck;

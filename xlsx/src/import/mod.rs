@@ -1,3 +1,4 @@
+mod auto_filter;
 mod conditional_formatting;
 mod drawings;
 mod metadata;
@@ -36,7 +37,7 @@ use shared_strings::{read_shared_strings, SharedStringTable};
 
 use metadata::{load_date_system_property, load_metadata};
 use styles::load_styles;
-use util::get_attribute;
+use util::{get_attribute, resolve_target};
 use value_metadata::load_value_metadata;
 use workbook::load_workbook;
 use worksheets::{load_sheets, Relationship};
@@ -64,16 +65,8 @@ fn load_relationships<R: Read + std::io::Seek>(
 }
 
 fn resolve_theme_path(rels: &HashMap<String, Relationship>) -> Option<String> {
-    let target = rels
-        .values()
-        .find(|r| r.rel_type.ends_with("/theme"))?
-        .target
-        .clone();
-    Some(if let Some(absolute) = target.strip_prefix('/') {
-        absolute.to_string()
-    } else {
-        format!("xl/{target}")
-    })
+    let theme = rels.values().find(|r| r.rel_type.ends_with("/theme"))?;
+    Some(resolve_target("xl", &theme.target))
 }
 
 // FIXME: This is a bit of a HACK. We basically re-parse all the defined names assuming the context is `A1`
@@ -122,18 +115,20 @@ fn load_xlsx_from_reader<R: Read + std::io::Seek>(
     reader: R,
     locale: &str,
     tz: &str,
-) -> Result<Workbook, XlsxError> {
-    load_xlsx_with_notes(name, reader, locale, tz).map(|(workbook, _)| workbook)
+) -> Result<(Workbook, bool), XlsxError> {
+    load_xlsx_with_notes(name, reader, locale, tz)
+        .map(|(workbook, full_calc_on_load, _)| (workbook, full_calc_on_load))
 }
 
-/// Loads a workbook, and says what was left out of it: the drawings the
-/// model does not have (see `drawings.rs`).
+/// Loads a workbook, and says whether the file sets `fullCalcOnLoad` and what
+/// was left out of it: the drawings the model does not have (see
+/// `drawings.rs`).
 fn load_xlsx_with_notes<R: Read + std::io::Seek>(
     name: String,
     reader: R,
     locale: &str,
     tz: &str,
-) -> Result<(Workbook, Vec<String>), XlsxError> {
+) -> Result<(Workbook, bool, Vec<String>), XlsxError> {
     let mut archive = zip::ZipArchive::new(reader)?;
     let mut notes = Vec::new();
 
@@ -194,6 +189,7 @@ fn load_xlsx_with_notes<R: Read + std::io::Seek>(
         }
     };
     let date_system_property = load_date_system_property(&mut archive);
+    let full_calc_on_load = workbook.full_calc_on_load;
     let date_system = date_system_for(
         workbook.date1904,
         date_system_property.as_deref(),
@@ -220,11 +216,16 @@ fn load_xlsx_with_notes<R: Read + std::io::Seek>(
     };
     // Excel stores named functions as defined names with a LAMBDA formula
     workbook.lambda_defined_names_to_named_functions();
-    Ok((workbook, notes))
+    Ok((workbook, full_calc_on_load, notes))
 }
 
-// Imports a file from disk into an internal representation
-fn load_from_excel(file_name: &str, locale: &str, tz: &str) -> Result<Workbook, XlsxError> {
+// Imports a file from disk into an internal representation, with the values
+// cached in the file, and whether it sets `fullCalcOnLoad`
+pub(crate) fn load_from_excel(
+    file_name: &str,
+    locale: &str,
+    tz: &str,
+) -> Result<(Workbook, bool), XlsxError> {
     let file_path = std::path::Path::new(file_name);
     let file = fs::File::open(file_path)?;
     let reader = BufReader::new(file);
@@ -236,17 +237,46 @@ fn load_from_excel(file_name: &str, locale: &str, tz: &str) -> Result<Workbook, 
     load_xlsx_from_reader(name, reader, locale, tz)
 }
 
-/// Loads a [Workbook] from the bytes of an xlsx file.
+/// Builds the [Model], recalculating it if the file sets `fullCalcOnLoad`
+fn to_model(
+    (workbook, full_calc_on_load): (Workbook, bool),
+    language: &str,
+) -> Result<Model<'_>, XlsxError> {
+    let mut model = Model::from_workbook(workbook, language).map_err(XlsxError::Workbook)?;
+    if full_calc_on_load {
+        model.evaluate();
+    }
+    Ok(model)
+}
+
+/// Loads a [Model] from the bytes of an xlsx file, recalculating it if the file
+/// sets `fullCalcOnLoad`.
 /// This is useful, for instance, when bytes are transferred over the network
-pub fn load_from_xlsx_bytes(
+pub fn load_from_xlsx_bytes<'a>(
+    bytes: &[u8],
+    name: &str,
+    locale: &str,
+    tz: &str,
+    language: &'a str,
+) -> Result<Model<'a>, XlsxError> {
+    let reader = BufReader::new(Cursor::new(bytes));
+    to_model(
+        load_xlsx_from_reader(name.to_string(), reader, locale, tz)?,
+        language,
+    )
+}
+
+/// Loads a [Workbook] from the bytes of an xlsx file with the values cached in
+/// the file, never recalculated. Only for tests that check what the file holds.
+#[cfg(feature = "test")]
+pub fn load_from_xlsx_bytes_cached(
     bytes: &[u8],
     name: &str,
     locale: &str,
     tz: &str,
 ) -> Result<Workbook, XlsxError> {
-    let cursor = Cursor::new(bytes);
-    let reader = BufReader::new(cursor);
-    load_xlsx_from_reader(name.to_string(), reader, locale, tz)
+    let reader = BufReader::new(Cursor::new(bytes));
+    Ok(load_xlsx_from_reader(name.to_string(), reader, locale, tz)?.0)
 }
 
 /// Loads a [Workbook] from the bytes of an xlsx file, as
@@ -263,17 +293,18 @@ pub fn load_from_xlsx_bytes_with_notes(
     let cursor = Cursor::new(bytes);
     let reader = BufReader::new(cursor);
     load_xlsx_with_notes(name.to_string(), reader, locale, tz)
+        .map(|(workbook, _, notes)| (workbook, notes))
 }
 
-/// Loads a [Model] from an xlsx file
+/// Loads a [Model] from an xlsx file, recalculating it if the file sets
+/// `fullCalcOnLoad`
 pub fn load_from_xlsx<'a>(
     file_name: &str,
     locale: &str,
     tz: &str,
     language: &'a str,
 ) -> Result<Model<'a>, XlsxError> {
-    let workbook = load_from_excel(file_name, locale, tz)?;
-    Model::from_workbook(workbook, language).map_err(XlsxError::Workbook)
+    to_model(load_from_excel(file_name, locale, tz)?, language)
 }
 
 /// Loads a [Model] from an `ic` file (a file in the IronCalc internal representation)
@@ -292,7 +323,7 @@ mod zip_input_tests {
     #[test]
     fn malformed_zip_inputs_remain_zip_errors() {
         for bytes in [b"".as_slice(), b"not a ZIP archive", b"PK\x03\x04"] {
-            let result = load_from_xlsx_bytes(bytes, "invalid", "en", "UTC");
+            let result = load_from_xlsx_bytes(bytes, "invalid", "en", "UTC", "en");
             assert!(matches!(result, Err(XlsxError::Zip(_))));
         }
     }

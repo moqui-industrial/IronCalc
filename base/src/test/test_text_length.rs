@@ -17,9 +17,11 @@ fn a_text_is_no_longer_than_a_cell_holds() {
     // Characters count, not bytes
     model._set("A9", r#"=LEN(REPT("é",10000)&REPT("é",10000))"#);
     model.evaluate();
-    for cell in ["A2", "A3", "A4", "A5", "A6", "A8"] {
+    for cell in ["A2", "A3", "A4", "A6", "A8"] {
         assert_eq!(model._get_text(cell), "#VALUE!", "{cell}");
     }
+    // TEXTJOIN says so as Excel does
+    assert_eq!(model._get_text("A5"), "#CALC!");
     assert_eq!(model._get_text("A7"), "32767");
     assert_eq!(model._get_text("A9"), "20000");
 }

@@ -120,23 +120,23 @@ impl<'a> Model<'a> {
         }
         match node {
             Node::ReferenceKind { .. } | Node::RangeKind { .. } | Node::OpRangeKind { .. } => true,
-            // INDEX gives a reference when what it indexes is one, even to a
-            // single cell, where what it gives here is the value. So it is
-            // not what it gives that is looked at, only whether it fails.
-            node @ Node::FunctionKind {
+            // INDEX gives a reference when what it indexes is one
+            Node::FunctionKind {
                 kind: Function::Index,
-                args,
-            } => {
-                args.first()
-                    .is_some_and(|array| self.gives_reference(array, cell))
-                    && !self.evaluate_node_with_reference(node, cell).is_error()
-            }
-            Node::FunctionKind { kind, args: _ } => kind.returns_reference(),
-            // A defined name or a variable is a reference if what it stands
-            // for is one
-            Node::DefinedNameKind { .. } | Node::NamedVariableKind { .. } => matches!(
+                ..
+            } => matches!(
                 self.evaluate_node_with_reference(node, cell),
                 CalcResult::Range { .. }
+            ),
+            Node::FunctionKind { kind, args: _ } => kind.returns_reference(),
+            // A defined name or a variable is a reference if what it stands
+            // for is one, and so is an intersection if there is one
+            Node::DefinedNameKind { .. }
+            | Node::NamedVariableKind { .. }
+            | Node::OpIntersectKind { .. }
+            | Node::OpUnionKind(_) => matches!(
+                self.evaluate_reference_or_union(node, cell),
+                CalcResult::Range { .. } | CalcResult::Union(_)
             ),
             _ => false,
         }
@@ -147,10 +147,11 @@ impl<'a> Model<'a> {
             return CalcResult::new_args_number_error(cell);
         }
         let value = match self.get_number_no_bools(&args[0], cell) {
-            Ok(f) => f.abs().trunc() as i64,
+            Ok(f) => f.abs().trunc(),
             Err(s) => return s,
         };
-        CalcResult::Boolean(value % 2 == 1)
+        // Stay in f64: casting to i64 saturates above 2^63 and turns every large number odd
+        CalcResult::Boolean(value % 2.0 == 1.0)
     }
 
     pub(crate) fn fn_iseven(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
@@ -158,10 +159,10 @@ impl<'a> Model<'a> {
             return CalcResult::new_args_number_error(cell);
         }
         let value = match self.get_number_no_bools(&args[0], cell) {
-            Ok(f) => f.abs().trunc() as i64,
+            Ok(f) => f.abs().trunc(),
             Err(s) => return s,
         };
-        CalcResult::Boolean(value % 2 == 0)
+        CalcResult::Boolean(value % 2.0 == 0.0)
     }
 
     // ISFORMULA arg needs to be a reference or something that evaluates to a reference.
@@ -253,7 +254,7 @@ impl<'a> Model<'a> {
                 CalcResult::Number(1.0)
             }
             CalcResult::Array(_) => CalcResult::Number(64.0),
-            CalcResult::Lambda(_) => CalcResult::Error {
+            CalcResult::Lambda(_) | CalcResult::Union(_) => CalcResult::Error {
                 error: Error::NIMPL,
                 origin: cell,
                 message: "Lambdas not supported yet".to_string(),
@@ -364,7 +365,7 @@ impl<'a> Model<'a> {
                     message: "Arrays not supported yet".to_string(),
                 }
             }
-            CalcResult::Array(_) | CalcResult::Lambda(_) => {
+            CalcResult::Array(_) | CalcResult::Lambda(_) | CalcResult::Union(_) => {
                 return CalcResult::Error {
                     error: Error::NIMPL,
                     origin: cell,
@@ -471,7 +472,7 @@ impl<'a> Model<'a> {
                     CalcResult::Error { .. } => "v",
                     CalcResult::Range { .. } => "v",
                     CalcResult::EmptyArg => "v",
-                    CalcResult::Array(_) | CalcResult::Lambda(_) => "v",
+                    CalcResult::Array(_) | CalcResult::Lambda(_) | CalcResult::Union(_) => "v",
                 };
                 CalcResult::String(cell_type.to_string())
             }

@@ -1,6 +1,7 @@
 import "./modal-dialog.css";
 import { X } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { Button } from "../Button/Button";
 import { IconButton } from "../Button/IconButton";
 import { Input, type InputProperties } from "../Input/Input";
@@ -31,10 +32,11 @@ export function Prompt({
   defaultValue = "",
   confirmLabel = "OK",
   cancelLabel = "Cancel",
-  closeLabel = "Close",
+  closeLabel,
   className,
   inputProps,
 }: PromptProperties) {
+  const { t } = useTranslation();
   const modalId = useId();
   const titleId = `${modalId}-title`;
   const { modalRef, restoreFocus } = useModalFocus(open);
@@ -60,7 +62,6 @@ export function Prompt({
 
   const { onKeyDown } = useModalKeyDown({
     focusableElements: [closeButtonRef, submitButtonRef],
-    onClose: closeModal,
     onConfirm: handleSubmit,
   });
 
@@ -81,7 +82,7 @@ export function Prompt({
         <IconButton
           ref={closeButtonRef}
           icon={<X />}
-          aria-label={closeLabel}
+          aria-label={closeLabel ?? t("common.close")}
           onClick={closeModal}
         />
       </div>
@@ -94,10 +95,8 @@ export function Prompt({
           onChange={(event) => setValue(event.target.value)}
           onKeyDown={(event) => {
             event.stopPropagation();
-            if (event.key === "Escape") {
-              event.preventDefault();
-              closeModal();
-            } else if (event.key === "Enter") {
+            // Escape closes the modal before it gets here (modalEscape.ts)
+            if (event.key === "Enter") {
               event.preventDefault();
               submitButtonRef.current?.focus();
             }

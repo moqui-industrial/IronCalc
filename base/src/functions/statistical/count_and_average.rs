@@ -174,6 +174,9 @@ impl<'a> Model<'a> {
     }
 
     pub(crate) fn fn_average(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
+        // A union of references, `(A1:A3,C1:C3)`, is taken area by area
+        let args = self.union_areas_as_arguments(args, cell);
+        let args: &[Node] = &args;
         if args.is_empty() {
             return CalcResult::new_args_number_error(cell);
         }
@@ -239,7 +242,9 @@ impl<'a> Model<'a> {
                                     );
                                 }
                                 CalcResult::EmptyCell | CalcResult::EmptyArg => {}
-                                CalcResult::Array(_) | CalcResult::Lambda(_) => {
+                                CalcResult::Array(_)
+                                | CalcResult::Lambda(_)
+                                | CalcResult::Union(_) => {
                                     return CalcResult::Error {
                                         error: Error::NIMPL,
                                         origin: cell,
@@ -277,7 +282,7 @@ impl<'a> Model<'a> {
                 }
                 error @ CalcResult::Error { .. } => return error,
                 CalcResult::EmptyCell | CalcResult::EmptyArg => {}
-                CalcResult::Array(_) | CalcResult::Lambda(_) => {
+                CalcResult::Array(_) | CalcResult::Lambda(_) | CalcResult::Union(_) => {
                     return CalcResult::Error {
                         error: Error::NIMPL,
                         origin: cell,
@@ -297,6 +302,9 @@ impl<'a> Model<'a> {
     }
 
     pub(crate) fn fn_count(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
+        // A union of references, `(A1:A3,C1:C3)`, is taken area by area
+        let args = self.union_areas_as_arguments(args, cell);
+        let args: &[Node] = &args;
         if args.is_empty() {
             return CalcResult::new_args_number_error(cell);
         }
@@ -323,19 +331,17 @@ impl<'a> Model<'a> {
                             "Ranges are in different sheets".to_string(),
                         );
                     }
-                    // Errors are not counted, and do not stop the count
-                    let Ok((last_row, last_column)) = self.clip_to_used_area(
+                    // A whole column or row is walked only over the used area. Errors are not counted, and do
+                    // not stop the count
+                    let (last_row, last_column) = match self.clip_to_used_area(
                         left.sheet,
                         left.row,
                         left.column,
                         right.row,
                         right.column,
-                    ) else {
-                        return CalcResult::new_error(
-                            Error::ERROR,
-                            cell,
-                            format!("Invalid worksheet index: '{}'", left.sheet),
-                        );
+                    ) {
+                        Ok(corner) => corner,
+                        Err(message) => return CalcResult::new_error(Error::ERROR, cell, message),
                     };
                     for row in left.row..=last_row {
                         self.walk_row(left.sheet, row, left.column, last_column, &mut |value| {
@@ -355,6 +361,9 @@ impl<'a> Model<'a> {
     }
 
     pub(crate) fn fn_counta(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
+        // A union of references, `(A1:A3,C1:C3)`, is taken area by area
+        let args = self.union_areas_as_arguments(args, cell);
+        let args: &[Node] = &args;
         if args.is_empty() {
             return CalcResult::new_args_number_error(cell);
         }
@@ -374,8 +383,19 @@ impl<'a> Model<'a> {
                             "Ranges are in different sheets".to_string(),
                         );
                     }
-                    for row in left.row..(right.row + 1) {
-                        for column in left.column..(right.column + 1) {
+                    // A whole column or row is walked only over the used area
+                    let (last_row, last_column) = match self.clip_to_used_area(
+                        left.sheet,
+                        left.row,
+                        left.column,
+                        right.row,
+                        right.column,
+                    ) {
+                        Ok(corner) => corner,
+                        Err(message) => return CalcResult::new_error(Error::ERROR, cell, message),
+                    };
+                    for row in left.row..=last_row {
+                        for column in left.column..=last_column {
                             match self.evaluate_cell(CellReferenceIndex {
                                 sheet: left.sheet,
                                 row,
@@ -424,8 +444,24 @@ impl<'a> Model<'a> {
                             "Ranges are in different sheets".to_string(),
                         );
                     }
-                    for row in left.row..(right.row + 1) {
-                        for column in left.column..(right.column + 1) {
+                    // A whole column or row is walked only over the used area
+                    let (last_row, last_column) = match self.clip_to_used_area(
+                        left.sheet,
+                        left.row,
+                        left.column,
+                        right.row,
+                        right.column,
+                    ) {
+                        Ok(corner) => corner,
+                        Err(message) => return CalcResult::new_error(Error::ERROR, cell, message),
+                    };
+                    // The cells outside the used area are all blank
+                    let cells =
+                        |rows: i32, columns: i32| rows.max(0) as f64 * columns.max(0) as f64;
+                    result += cells(right.row - left.row + 1, right.column - left.column + 1)
+                        - cells(last_row - left.row + 1, last_column - left.column + 1);
+                    for row in left.row..=last_row {
+                        for column in left.column..=last_column {
                             match self.evaluate_cell(CellReferenceIndex {
                                 sheet: left.sheet,
                                 row,
@@ -553,6 +589,9 @@ impl<'a> Model<'a> {
     }
 
     pub(crate) fn fn_median(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
+        // A union of references, `(A1:A3,C1:C3)`, is taken area by area
+        let args = self.union_areas_as_arguments(args, cell);
+        let args: &[Node] = &args;
         if args.is_empty() {
             return CalcResult::new_args_number_error(cell);
         }
@@ -830,17 +869,26 @@ impl<'a> Model<'a> {
         if args.len() != 2 {
             return CalcResult::new_args_number_error(cell);
         }
-        let values = match self.evaluate_node_in_context(&args[0], cell) {
+        // The array can be a union of references, `(A1:A3,C1:C3)`
+        let values = match self.evaluate_node_or_union(&args[0], cell) {
+            CalcResult::Union(areas) => match self.values_from_union(&areas) {
+                Ok(v) => v,
+                Err(e) => return e,
+            },
+            error @ CalcResult::Error { .. } => return error,
             CalcResult::Array(array) => match self.values_from_array(array) {
                 Ok(v) => v,
-                Err(e) => {
+                // An error in the array is the result
+                Err(error) => {
                     return CalcResult::Error {
-                        error: Error::VALUE,
+                        error,
                         origin: cell,
-                        message: format!("Unsupported array argument: {}", e),
+                        message: "Error in array".to_string(),
                     }
                 }
             },
+            // A reference to an empty cell has no numbers
+            CalcResult::EmptyCell => vec![],
             CalcResult::Range { left, right } => match self.values_from_range(left, right) {
                 Ok(v) => v,
                 Err(e) => return e,
@@ -894,11 +942,16 @@ impl<'a> Model<'a> {
                 }
             }
         };
-        let k = match self.get_number_no_bools(&args[1], cell) {
-            Ok(f) => f.trunc(),
+        // Excel compares k with 1 and with the count before it rounds. LARGE
+        // then ceilings k, which is SMALL at count + 1 - k. TRUE is 1, so
+        // FALSE (0) is #NUM!, and numeric text such as "2" is accepted.
+        // NaN fails every comparison, so reject it here instead of casting it
+        // to an index.
+        let k = match self.get_number(&args[1], cell) {
+            Ok(f) => f,
             Err(s) => return s,
         };
-        if k < 1.0 {
+        if k.is_nan() || k < 1.0 {
             return CalcResult::Error {
                 error: Error::NUM,
                 origin: cell,
@@ -913,15 +966,15 @@ impl<'a> Model<'a> {
                 message: "No numeric values for LARGE".to_string(),
             };
         }
-        numeric_values.sort_by(|a, b| b.partial_cmp(a).unwrap_or(Ordering::Equal));
-        let k_usize = k as usize;
-        if k_usize > numeric_values.len() {
+        if k > numeric_values.len() as f64 {
             return CalcResult::Error {
                 error: Error::NUM,
                 origin: cell,
                 message: "K is larger than the number of data points".to_string(),
             };
         }
+        numeric_values.sort_by(|a, b| b.partial_cmp(a).unwrap_or(Ordering::Equal));
+        let k_usize = k.ceil() as usize;
         CalcResult::Number(numeric_values[k_usize - 1])
     }
 
@@ -930,17 +983,26 @@ impl<'a> Model<'a> {
             return CalcResult::new_args_number_error(cell);
         }
 
-        let values = match self.evaluate_node_in_context(&args[0], cell) {
+        // The array can be a union of references, `(A1:A3,C1:C3)`
+        let values = match self.evaluate_node_or_union(&args[0], cell) {
+            CalcResult::Union(areas) => match self.values_from_union(&areas) {
+                Ok(v) => v,
+                Err(e) => return e,
+            },
+            error @ CalcResult::Error { .. } => return error,
             CalcResult::Array(array) => match self.values_from_array(array) {
                 Ok(v) => v,
-                Err(e) => {
+                // An error in the array is the result
+                Err(error) => {
                     return CalcResult::Error {
-                        error: Error::VALUE,
+                        error,
                         origin: cell,
-                        message: format!("Unsupported array argument: {}", e),
+                        message: "Error in array".to_string(),
                     }
                 }
             },
+            // A reference to an empty cell has no numbers
+            CalcResult::EmptyCell => vec![],
             CalcResult::Range { left, right } => match self.values_from_range(left, right) {
                 Ok(v) => v,
                 Err(e) => return e,
@@ -995,12 +1057,13 @@ impl<'a> Model<'a> {
             }
         };
 
-        let k = match self.get_number_no_bools(&args[1], cell) {
-            Ok(f) => f.trunc(),
+        // Same bounds as LARGE, checked before rounding. SMALL then cuts k
+        // down toward zero. See `fn_large` for TRUE, FALSE, and numeric text.
+        let k = match self.get_number(&args[1], cell) {
+            Ok(f) => f,
             Err(s) => return s,
         };
-
-        if k < 1.0 {
+        if k.is_nan() || k < 1.0 {
             return CalcResult::Error {
                 error: Error::NUM,
                 origin: cell,
@@ -1016,12 +1079,7 @@ impl<'a> Model<'a> {
                 message: "No numeric values for SMALL".to_string(),
             };
         }
-
-        // For SMALL, sort ascending
-        numeric_values.sort_by(|a, b| a.partial_cmp(b).unwrap_or(Ordering::Equal));
-
-        let k_usize = k as usize;
-        if k_usize > numeric_values.len() {
+        if k > numeric_values.len() as f64 {
             return CalcResult::Error {
                 error: Error::NUM,
                 origin: cell,
@@ -1029,6 +1087,10 @@ impl<'a> Model<'a> {
             };
         }
 
+        // For SMALL, sort ascending
+        numeric_values.sort_by(|a, b| a.partial_cmp(b).unwrap_or(Ordering::Equal));
+
+        let k_usize = k.trunc() as usize;
         CalcResult::Number(numeric_values[k_usize - 1])
     }
 }

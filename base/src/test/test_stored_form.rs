@@ -14,6 +14,10 @@ const STORED_V0: &[u8] = include_bytes!("stored/workbook_v0.bin");
 /// on the first sheet and an image on the second.
 const STORED_V2: &[u8] = include_bytes!("stored/workbook_v2.bin");
 
+/// The workbook of version 2 stored by the model of version 3, with
+/// `=SUM(1,` typed in Sheet1!A9, which that model kept as `=SUM(1,)`.
+const STORED_V3: &[u8] = include_bytes!("stored/workbook_v3.bin");
+
 fn check(model: &mut Model) {
     model.evaluate();
     assert_eq!(model._get_text("Sheet1!A3"), *"Item 3");
@@ -37,7 +41,7 @@ fn a_workbook_stored_before_versions_is_read() {
     // Stored again, it has a version, and reads the same
     let bytes = model.to_bytes();
     assert!(bytes.starts_with(b"\0ICW"));
-    assert_eq!(&bytes[4..6], &3u16.to_le_bytes());
+    assert_eq!(&bytes[4..6], &4u16.to_le_bytes());
     let mut again = Model::from_bytes(&bytes, "en").unwrap();
     check(&mut again);
     assert_eq!(again.to_bytes(), bytes);
@@ -72,9 +76,9 @@ fn a_workbook_of_version_2_is_read() {
         crate::types::DateSystem::IronCalc
     );
     assert!(model.workbook.named_functions.is_empty());
-    // Stored again it is version 3, and reads the same
+    // Stored again it is version 4, and reads the same
     let bytes = model.to_bytes();
-    assert_eq!(&bytes[4..6], &3u16.to_le_bytes());
+    assert_eq!(&bytes[4..6], &4u16.to_le_bytes());
     let mut again = Model::from_bytes(&bytes, "en").unwrap();
     check(&mut again);
     assert_eq!(
@@ -82,6 +86,27 @@ fn a_workbook_of_version_2_is_read() {
         model.get_drawings(0).unwrap()
     );
     assert_eq!(again.to_bytes(), bytes);
+}
+
+#[test]
+fn a_workbook_of_version_3_is_read() {
+    assert_eq!(&STORED_V3[4..6], &3u16.to_le_bytes());
+    let mut model = Model::from_bytes(STORED_V3, "en").unwrap();
+    check(&mut model);
+    assert_eq!(model.get_drawings(0).unwrap()[0].name, "Chart 1");
+    assert!(model
+        .workbook
+        .worksheets
+        .iter()
+        .all(|w| w.auto_filter.is_none()));
+    // its formulas, in R1C1 and in English then, are read as such
+    assert_eq!(model._get_formula("Sheet1!A9"), *"=SUM(1,)");
+    assert_eq!(model._get_text("Sheet1!A9"), *"1");
+    let bytes = model.to_bytes();
+    assert_eq!(&bytes[4..6], &4u16.to_le_bytes());
+    let mut again = Model::from_bytes(&bytes, "en").unwrap();
+    check(&mut again);
+    assert_eq!(again._get_formula("Sheet1!A9"), *"=SUM(1,)");
 }
 
 #[test]

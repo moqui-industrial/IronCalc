@@ -62,6 +62,14 @@ class AlignmentDict(TypedDict, total=False):
     vertical: str  # "top", "center", "bottom", ...
     wrap_text: bool
 
+class FormattedCellDict(TypedDict):
+    # The formatted value, as get_formatted_cell_value returns it
+    text: str
+    # The color of the number format section ("[Red]", "[Color10]", ...) as
+    # "#RRGGBB", or None if it sets none. It takes precedence over the font
+    # color of the cell.
+    color: str | None
+
 class StyleDict(TypedDict, total=False):
     alignment: AlignmentDict | None
     num_fmt: str
@@ -168,6 +176,13 @@ def create(
 def load_from_xlsx(
     file_path: str, locale: str = "en", tz: str = "UTC", language_id: str = "en"
 ) -> Model: ...
+def load_from_xlsx_bytes(
+    bytes: bytes,
+    name: str = "workbook",
+    locale: str = "en",
+    tz: str = "UTC",
+    language_id: str = "en",
+) -> Model: ...
 def load_from_icalc(file_name: str, language_id: str = "en") -> Model: ...
 def load_from_bytes(bytes: bytes, language_id: str = "en") -> Model: ...
 def create_user_model(
@@ -175,6 +190,13 @@ def create_user_model(
 ) -> UserModel: ...
 def create_user_model_from_xlsx(
     file_path: str, locale: str = "en", tz: str = "UTC", language_id: str = "en"
+) -> UserModel: ...
+def create_user_model_from_xlsx_bytes(
+    bytes: bytes,
+    name: str = "workbook",
+    locale: str = "en",
+    tz: str = "UTC",
+    language_id: str = "en",
 ) -> UserModel: ...
 def create_user_model_from_icalc(
     file_name: str, language_id: str = "en"
@@ -232,6 +254,9 @@ class Model:
     def get_cell_value_by_ref(self, cell_ref: str) -> None | str | float | bool: ...
     def get_cell_type(self, sheet: int, row: int, column: int) -> CellType: ...
     def get_formatted_cell_value(self, sheet: int, row: int, column: int) -> str: ...
+    def get_formatted_cell(
+        self, sheet: int, row: int, column: int
+    ) -> FormattedCellDict: ...
     def is_empty_cell(self, sheet: int, row: int, column: int) -> bool: ...
     def get_all_cells(self) -> list[tuple[int, int, int]]: ...
     def get_sheet_markup(self, sheet: int) -> str: ...
@@ -401,6 +426,14 @@ class UserModel:
         file_path: str, locale: str = "en", tz: str = "UTC", language_id: str = "en"
     ) -> UserModel: ...
     @staticmethod
+    def from_xlsx_bytes(
+        bytes: bytes,
+        name: str = "workbook",
+        locale: str = "en",
+        tz: str = "UTC",
+        language_id: str = "en",
+    ) -> UserModel: ...
+    @staticmethod
     def from_icalc(file_name: str, language_id: str = "en") -> UserModel: ...
 
     # Persistence
@@ -454,6 +487,9 @@ class UserModel:
         self, sheet: int, row: int, column: int
     ) -> str | None: ...
     def get_formatted_cell_value(self, sheet: int, row: int, column: int) -> str: ...
+    def get_formatted_cell(
+        self, sheet: int, row: int, column: int
+    ) -> FormattedCellDict: ...
     def get_cell_type(self, sheet: int, row: int, column: int) -> CellType: ...
     def get_cell_array_structure(
         self, sheet: int, row: int, column: int

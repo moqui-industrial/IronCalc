@@ -6,9 +6,13 @@ import type {
   Model,
 } from "@ironcalc/wasm";
 import { columnNameFromNumber } from "@ironcalc/wasm";
+import { darkThemeVariables } from "../../theme/theme";
+import { isLightColor } from "../ColorPicker/util";
 import { getColor } from "../Editor/util";
 import type { Cell } from "../types";
 import type { WorkbookState } from "../workbookState";
+import { AutoFilterLayer } from "./autoFilter";
+import type { AutoFilterButton } from "./autoFilterButtons";
 import { Axis } from "./axis";
 import { CellLinks, type LinkHoverCell } from "./cellLinks";
 import {
@@ -29,10 +33,11 @@ import {
   LAST_COLUMN,
   LAST_ROW,
 } from "./constants";
-import { FrameCells } from "./frameCells";
+import { FrameCells, textColorOf } from "./frameCells";
 import { attachOutlineHandle } from "./outlineHandle";
 import {
   computeWrappedLines,
+  darkModeColor,
   hexToRGBA10Percent,
   readThemeFromCSS,
   type Theme,
@@ -103,7 +108,7 @@ interface TextProperties {
 }
 
 // Canvas rectangle (x, y, width, height) of one of the four panes
-type PaneRect = [number, number, number, number];
+export type PaneRect = [number, number, number, number];
 
 // What a queued border line stands for, lowest first: see strokeBorders
 // Whether a cell's border on one side is of the "double" style
@@ -174,7 +179,7 @@ export default class WorksheetCanvas {
   // Merged cells of the selected sheet, and a lookup from every cell of a
   // merged range ("row-column") to its merge. Rebuilt on every renderSheet.
   private mergedCells: MergedCell[];
-  private mergeMap: Map<string, MergedCell>;
+  mergeMap: Map<string, MergedCell>;
   // Merged ranges are painted once per pane per render even though every
   // visible cell of the range is a paint site (so they render when the anchor
   // is scrolled out of view). Keyed by "pane-anchorRow-anchorColumn".
@@ -187,6 +192,10 @@ export default class WorksheetCanvas {
   private paneClip: PaneRect;
 
   private cellLinks: CellLinks;
+
+  // The autofilter of the selected sheet: the buttons of its header cells
+  // and the outline of its range
+  private autoFilter: AutoFilterLayer;
 
   // The borders of the pane being painted, grouped by line style and colour
   // ("style|color"), stroked together once the pane's fills are painted
@@ -274,6 +283,7 @@ export default class WorksheetCanvas {
     this.renderedMergedTexts = new Set();
     this.paneIndex = 0;
     this.paneClip = [0, 0, 0, 0];
+    this.autoFilter = new AutoFilterLayer(this);
 
     this.cellLinks = new CellLinks(this, {
       onLinkHover: options.onLinkHover,
@@ -292,7 +302,7 @@ export default class WorksheetCanvas {
   // missing or stale
   // The selected sheet, as the frame recorded it while a render is in
   // progress (the hot paths ask many times per frame)
-  private selectedSheet(): number {
+  selectedSheet(): number {
     return this.frame ? this.frame.sheet : this.model.getSelectedSheet();
   }
 
@@ -541,7 +551,7 @@ export default class WorksheetCanvas {
   // The four panes in paint order: frozen corner (top-left), frozen rows
   // (top-right), frozen columns (bottom-left) and the scrolling sheet
   // (bottom-right). Separators are left out of every pane.
-  private getPanes(): PaneRect[] {
+  getPanes(): PaneRect[] {
     const frozenColumnsWidth = this.getFrozenColumnsWidth();
     const frozenRowsHeight = this.getFrozenRowsHeight();
     const x0 = headerColumnWidth;
@@ -566,7 +576,7 @@ export default class WorksheetCanvas {
 
   // Restricts canvas drawing to the cells (everything but the headers) until
   // the matching context.restore()
-  private clipToCells(): void {
+  clipToCells(): void {
     this.ctx.save();
     this.ctx.beginPath();
     this.ctx.rect(
@@ -633,6 +643,13 @@ export default class WorksheetCanvas {
     return this.model.getFormattedCellValue(this.selectedSheet(), row, column);
   }
 
+  private getTextColor(row: number, column: number): string | undefined {
+    if (this.frame) {
+      return this.frame.getTextColor(row, column);
+    }
+    return textColorOf(this.model, this.selectedSheet(), row, column);
+  }
+
   private getCellType(row: number, column: number): number {
     if (this.frame) {
       return this.frame.getCellType(row, column);
@@ -647,22 +664,42 @@ export default class WorksheetCanvas {
     return this.model.resolveColor(color);
   }
 
-  private getFontStyle(style: CellStyle): {
+  // `textColor` is the color the text takes instead of the font color of the
+  // style, if any (see getTextColor)
+  private getFontStyle(
+    style: CellStyle,
+    textColor?: string,
+  ): {
     font: string;
     color: string;
     fontSize: number;
   } {
     const fontSize = style.font?.sz || 13;
     let font = `${fontSize}px ${this.theme.cellFontFamily}`;
+    // Fills keep their colors in both themes, so text on a fill takes the
+    // light or dark theme's text color depending on the fill, not the theme
     let color = style.fill.color
-      ? this.theme.filledCellTextColor
+      ? isLightColor(this.resolveColor(style.fill.color))
+        ? this.theme.filledCellTextColor
+        : darkThemeVariables["--palette-sheet-default-text-color"]
       : this.theme.defaultTextColor;
 
+    if (textColor) {
+      color = textColor;
+      // Fills keep their light-theme colors, so only unfilled text adapts
+      if (!style.fill.color && !isLightColor(this.theme.backgroundColor)) {
+        color = darkModeColor(color);
+      }
+    }
     if (style.font) {
       // Font.color is optional: a missing color means "use the default" — fall back
       // to the theme's default text color rather than leaving it undefined.
-      if (style.font.color) {
+      if (style.font.color && !textColor) {
         color = this.resolveColor(style.font.color);
+        // Fills keep their light-theme colors, so only unfilled text adapts
+        if (!style.fill.color && !isLightColor(this.theme.backgroundColor)) {
+          color = darkModeColor(color);
+        }
       }
       font = style.font.b ? `bold ${font}` : `400 ${font}`;
       if (style.font.i) {
@@ -763,7 +800,7 @@ export default class WorksheetCanvas {
   }
 
   // Returns the canvas rectangle (x, y, width, height) of a merged range
-  private getMergedRect(merge: MergedCell): [number, number, number, number] {
+  getMergedRect(merge: MergedCell): [number, number, number, number] {
     const selectedSheet = this.selectedSheet();
     const [x, y] = this.getCoordinatesByCell(merge.row, merge.column);
     let width = 0;
@@ -957,13 +994,30 @@ export default class WorksheetCanvas {
         x,
         y,
       );
+      // A merged header cell of the autofilter has its button at its end
+      const reserved = this.autoFilter.reservedWidth(row, column, merge);
       this.computeCellTextImpl(
         merge.row,
         merge.column,
         mergeX,
         mergeY,
-        mergeWidth,
+        mergeWidth - reserved,
         mergeHeight,
+        true,
+      );
+      return;
+    }
+    // The text of a header cell of the autofilter leaves room for its button
+    // and does not spill to other cells
+    const reserved = this.autoFilter.reservedWidth(row, column);
+    if (reserved > 0) {
+      this.computeCellTextImpl(
+        row,
+        column,
+        x,
+        y,
+        width - reserved,
+        height,
         true,
       );
       return;
@@ -978,7 +1032,9 @@ export default class WorksheetCanvas {
     y: number,
     width: number,
     height: number,
-    isMergedCell: boolean,
+    // The text stays in the rectangle (a merged cell, a header cell of the
+    // autofilter): it does not spill to the cells at its sides
+    noSpill: boolean,
   ) {
     if (width <= 0 || height <= 0) {
       return;
@@ -1010,7 +1066,11 @@ export default class WorksheetCanvas {
       return;
     }
 
-    const { font, color: textColor, fontSize } = this.getFontStyle(style);
+    const {
+      font,
+      color: textColor,
+      fontSize,
+    } = this.getFontStyle(style, this.getTextColor(row, column));
 
     // Number = 1,
     // Text = 2,
@@ -1103,7 +1163,7 @@ export default class WorksheetCanvas {
     let leftColumnX = x;
     let rightColumnX = x + width;
     if (
-      !isMergedCell &&
+      !noSpill &&
       maxX > rightColumnX &&
       column < LAST_COLUMN &&
       (this.getFormattedCellValue(row, column + 1) === "" ||
@@ -1133,7 +1193,7 @@ export default class WorksheetCanvas {
     // Same thing in the other direction, to the left of the cell
     const frozenColumnsCount = this.model.getFrozenColumnsCount(selectedSheet);
     if (
-      !isMergedCell &&
+      !noSpill &&
       minX < leftColumnX &&
       column > 1 &&
       (this.getFormattedCellValue(row, column - 1) === "" ||
@@ -1307,6 +1367,20 @@ export default class WorksheetCanvas {
     return style.fill.color ? this.resolveColor(style.fill.color) : null;
   }
 
+  // The color of a border line: the theme's text color when it has none, and
+  // in dark mode it is converted like text (see getFontStyle) unless
+  // it touches a fill, whose light-theme colors it has to stand out against
+  private getBorderColor(color: Color, nextToFill: boolean): string {
+    const resolved = this.resolveColor(color);
+    if (!resolved) {
+      return this.theme.defaultTextColor;
+    }
+    if (nextToFill || isLightColor(this.theme.backgroundColor)) {
+      return resolved;
+    }
+    return darkModeColor(resolved);
+  }
+
   // Draws the left border of cell (row, column) from (x, y) to (x, y + height)
   // Algorithm:
   //  * we use the border if present
@@ -1371,15 +1445,16 @@ export default class WorksheetCanvas {
     let borderLeftColor = this.getCellGridColor(selectedSheet, fillColor);
     let borderLeftStyle = "thin";
     let priority = BorderPriority.Grid;
+    const nextToFill = painted || !!fillColor || !!leftFillColor;
     if (border.left) {
-      borderLeftColor =
-        this.resolveColor(border.left.color) || this.theme.defaultTextColor;
+      borderLeftColor = this.getBorderColor(border.left.color, nextToFill);
       borderLeftStyle = border.left.style;
       priority = BorderPriority.Border;
     } else if (leftStyle.border.right) {
-      borderLeftColor =
-        this.resolveColor(leftStyle.border.right.color) ||
-        this.theme.defaultTextColor;
+      borderLeftColor = this.getBorderColor(
+        leftStyle.border.right.color,
+        nextToFill,
+      );
       borderLeftStyle = leftStyle.border.right.style;
       priority = BorderPriority.Border;
     } else if (painted) {
@@ -1460,15 +1535,16 @@ export default class WorksheetCanvas {
     let borderTopColor = this.getCellGridColor(selectedSheet, fillColor);
     let borderTopStyle = "thin";
     let priority = BorderPriority.Grid;
+    const nextToFill = painted || !!fillColor || !!topFillColor;
     if (border.top) {
-      borderTopColor =
-        this.resolveColor(border.top.color) || this.theme.defaultTextColor;
+      borderTopColor = this.getBorderColor(border.top.color, nextToFill);
       borderTopStyle = border.top.style;
       priority = BorderPriority.Border;
     } else if (topStyle.border.bottom) {
-      borderTopColor =
-        this.resolveColor(topStyle.border.bottom.color) ||
-        this.theme.defaultTextColor;
+      borderTopColor = this.getBorderColor(
+        topStyle.border.bottom.color,
+        nextToFill,
+      );
       borderTopStyle = topStyle.border.bottom.style;
       priority = BorderPriority.Border;
     } else if (painted) {
@@ -2240,6 +2316,47 @@ export default class WorksheetCanvas {
     return `rect(${topClip} ${rightClip} ${bottomClip} ${leftClip})`;
   }
 
+  // The rectangle (x, y, width, height) of the part of a range that is in view,
+  // and one cell around the viewport, so the sides that are out of view are not
+  // drawn at its edge. Null if no part of it is.
+  getOutlineRect(
+    range: {
+      rowStart: number;
+      columnStart: number;
+      rowEnd: number;
+      columnEnd: number;
+    },
+    topLeftCell: Cell,
+    bottomRightCell: Cell,
+  ): [number, number, number, number] | null {
+    const sheet = this.selectedSheet();
+    // Frozen rows and columns are always in view
+    const rowStart =
+      range.rowStart <= this.model.getFrozenRowsCount(sheet)
+        ? range.rowStart
+        : Math.max(topLeftCell.row - 1, range.rowStart);
+    const rowEnd = Math.min(bottomRightCell.row + 1, range.rowEnd);
+    const columnStart =
+      range.columnStart <= this.model.getFrozenColumnsCount(sheet)
+        ? range.columnStart
+        : Math.max(topLeftCell.column - 1, range.columnStart);
+    const columnEnd = Math.min(bottomRightCell.column + 1, range.columnEnd);
+    if (rowStart > rowEnd || columnStart > columnEnd) {
+      return null;
+    }
+    const [x, y] = this.getCoordinatesByCell(rowStart, columnStart);
+    const [width, height] = this.getAreaDimensions(
+      rowStart,
+      columnStart,
+      rowEnd,
+      columnEnd,
+    );
+    return [x, y, width, height];
+  }
+
+  // The size an area takes on the screen. Do not use the coordinates of the cell
+  // after the last one for this: if the last one is frozen the next one might
+  // not be, and it moves with the scroll.
   private getAreaDimensions(
     startRow: number,
     startColumn: number,
@@ -2389,8 +2506,9 @@ export default class WorksheetCanvas {
 
     extendToOutline.style.left = `${areaX}px`;
     extendToOutline.style.top = `${areaY}px`;
-    extendToOutline.style.width = `${areaWidth - 1}px`;
-    extendToOutline.style.height = `${areaHeight - 1}px`;
+    // All the rows or columns of the area might be hidden
+    extendToOutline.style.width = `${Math.max(areaWidth - 1, 0)}px`;
+    extendToOutline.style.height = `${Math.max(areaHeight - 1, 0)}px`;
     const selectedSheet = this.selectedSheet();
     extendToOutline.style.clip = this.getClipCSS(
       areaX,
@@ -2402,14 +2520,14 @@ export default class WorksheetCanvas {
     );
   }
 
-  private getColumnWidth(sheet: number, column: number): number {
+  getColumnWidth(sheet: number, column: number): number {
     if (sheet === this.selectedSheet()) {
       return this.getAxes().columns.size(column);
     }
     return Math.round(this.model.getColumnWidth(sheet, column));
   }
 
-  private getRowHeight(sheet: number, row: number): number {
+  getRowHeight(sheet: number, row: number): number {
     if (sheet === this.selectedSheet()) {
       return this.getAxes().rows.size(row);
     }
@@ -2494,22 +2612,24 @@ export default class WorksheetCanvas {
     }
 
     const [arrayX, arrayY] = this.getCoordinatesByCell(array[0], array[1]);
-    const [arrayX1, arrayY1] = this.getCoordinatesByCell(
-      array[0] + array[3],
-      array[1] + array[2],
+    const [arrayWidth, arrayHeight] = this.getAreaDimensions(
+      array[0],
+      array[1],
+      array[0] + array[3] - 1,
+      array[1] + array[2] - 1,
     );
 
     Object.assign(cellArrayStructure.style, {
       visibility: "visible",
       left: `${arrayX}px`,
       top: `${arrayY}px`,
-      width: `${arrayX1 - arrayX}px`,
-      height: `${arrayY1 - arrayY}px`,
+      width: `${arrayWidth}px`,
+      height: `${arrayHeight}px`,
       clip: this.getClipCSS(
         arrayX,
         arrayY,
-        arrayX1 - arrayX + 2,
-        arrayY1 - arrayY + 2,
+        arrayWidth + 2,
+        arrayHeight + 2,
         array[0] > this.model.getFrozenRowsCount(selectedSheet),
         array[1] > this.model.getFrozenColumnsCount(selectedSheet),
       ),
@@ -2608,6 +2728,9 @@ export default class WorksheetCanvas {
       width = this.getColumnWidth(selectedSheet, selectedColumn) + 2 * padding;
       height = this.getRowHeight(selectedSheet, selectedRow) + 2 * padding;
     }
+    // A cell in a hidden row or column has no size: there is nothing to outline.
+    // (The browser ignores negative sizes and would keep the previous ones)
+    const isCellHidden = width === 2 * padding || height === 2 * padding;
 
     // Hidden when scrolled entirely out of view (under the frozen panes).
     // For a merged cell that means every row/column of it: a merge reaching
@@ -2616,6 +2739,9 @@ export default class WorksheetCanvas {
       (selectedRow > frozenRows && lastRow < topLeftCell.row) ||
       (selectedColumn > frozenColumns && lastColumn < topLeftCell.column)
     ) {
+      cellOutline.style.visibility = "hidden";
+    }
+    if (isCellHidden) {
       cellOutline.style.visibility = "hidden";
     }
     // A merged cell that continues under the frozen separator has no visible
@@ -2648,8 +2774,8 @@ export default class WorksheetCanvas {
     cellOutline.style.maxHeight = "";
     cellOutline.style.overflow = "hidden";
     // New properties
-    cellOutline.style.width = `${width + 1}px`;
-    cellOutline.style.height = `${height + 1}px`;
+    cellOutline.style.width = `${Math.max(width + 1, 0)}px`;
+    cellOutline.style.height = `${Math.max(height + 1, 0)}px`;
 
     cellOutline.style.background = "none";
 
@@ -2687,8 +2813,10 @@ export default class WorksheetCanvas {
       [handleX, handleY] = this.getCoordinatesByCell(lastRow, lastColumn);
       handleX += this.getColumnWidth(selectedSheet, lastColumn);
       handleY += this.getRowHeight(selectedSheet, lastRow);
-      // hide the handle if its corner is scrolled under the frozen panes
+      // hide the handle if the cell is hidden or if its corner is scrolled
+      // under the frozen panes
       if (
+        isCellHidden ||
         (lastRow > frozenRows && lastRow < topLeftCell.row) ||
         (lastColumn > frozenColumns && lastColumn < topLeftCell.column)
       ) {
@@ -2704,13 +2832,18 @@ export default class WorksheetCanvas {
       );
       handleX = areaX + areaWidth;
       handleY = areaY + areaHeight;
+      // All the rows or columns of the area are hidden
+      if (areaWidth === 0 || areaHeight === 0) {
+        areaOutline.style.visibility = "hidden";
+        cellOutlineHandle.style.visibility = "hidden";
+      }
       const isSelecting = this.workbookState.isSelecting();
       // Add 1px when selecting to compensate for missing border
       const borderCompensation = isSelecting ? 1 : 0;
       areaOutline.style.left = `${areaX - padding - 1}px`;
       areaOutline.style.top = `${areaY - padding - 1}px`;
-      areaOutline.style.width = `${areaWidth + 2 * padding + 1 + borderCompensation}px`;
-      areaOutline.style.height = `${areaHeight + 2 * padding + 1 + borderCompensation}px`;
+      areaOutline.style.width = `${Math.max(areaWidth + 2 * padding + 1 + borderCompensation, 0)}px`;
+      areaOutline.style.height = `${Math.max(areaHeight + 2 * padding + 1 + borderCompensation, 0)}px`;
       areaOutline.style.clip = this.getClipCSS(
         areaX - padding - 1,
         areaY - padding - 1,
@@ -2775,16 +2908,23 @@ export default class WorksheetCanvas {
       range.rowStart,
       range.columnStart,
     );
-    const [xEnd, yEnd] = this.getCoordinatesByCell(
-      range.rowEnd + 1,
-      range.columnEnd + 1,
+    const [width, height] = this.getAreaDimensions(
+      range.rowStart,
+      range.columnStart,
+      range.rowEnd,
+      range.columnEnd,
     );
     ctx.strokeStyle = "red";
     ctx.lineWidth = 1;
-    ctx.strokeRect(xStart, yStart, xEnd - xStart, yEnd - yStart);
+    ctx.strokeRect(xStart, yStart, width, height);
 
     ctx.setLineDash([]);
     ctx.restore();
+  }
+
+  // The autofilter button at canvas coordinates (x, y), if any
+  getAutoFilterButtonAt(x: number, y: number): AutoFilterButton | null {
+    return this.autoFilter.getButtonAt(x, y);
   }
 
   private drawActiveRanges(topLeftCell: Cell, bottomRightCell: Cell): void {
@@ -2810,39 +2950,13 @@ export default class WorksheetCanvas {
         continue;
       }
 
-      const allowedOffset = 1; // to make borders look nicer
-      const minRow = topLeftCell.row - allowedOffset;
-      const maxRow = bottomRightCell.row + allowedOffset;
-      const minColumn = topLeftCell.column - allowedOffset;
-      const maxColumn = bottomRightCell.column + allowedOffset;
-
-      if (
-        minRow <= range.rowEnd &&
-        range.rowStart <= maxRow &&
-        minColumn <= range.columnEnd &&
-        range.columnStart < maxColumn
-      ) {
-        // Range in the viewport.
-        const displayRange: typeof range = {
-          ...range,
-          rowStart: Math.max(minRow, range.rowStart),
-          rowEnd: Math.min(maxRow, range.rowEnd),
-          columnStart: Math.max(minColumn, range.columnStart),
-          columnEnd: Math.min(maxColumn, range.columnEnd),
-        };
-        const [xStart, yStart] = this.getCoordinatesByCell(
-          displayRange.rowStart,
-          displayRange.columnStart,
-        );
-        const [xEnd, yEnd] = this.getCoordinatesByCell(
-          displayRange.rowEnd + 1,
-          displayRange.columnEnd + 1,
-        );
+      const outline = this.getOutlineRect(range, topLeftCell, bottomRightCell);
+      if (outline) {
         ctx.strokeStyle = range.color;
         ctx.lineWidth = 1;
-        ctx.strokeRect(xStart, yStart, xEnd - xStart, yEnd - yStart);
+        ctx.strokeRect(...outline);
         ctx.fillStyle = hexToRGBA10Percent(range.color);
-        ctx.fillRect(xStart, yStart, xEnd - xStart, yEnd - yStart);
+        ctx.fillRect(...outline);
       }
     }
 
@@ -2891,6 +3005,8 @@ export default class WorksheetCanvas {
     const { topLeftCell, bottomRightCell } = this.getVisibleCells();
 
     this.frame = this.fetchFrameCells(topLeftCell, bottomRightCell);
+
+    this.autoFilter.update();
 
     // Pass 1
     this.computeCellsText();
@@ -3058,6 +3174,8 @@ export default class WorksheetCanvas {
       this.renderCellText(cell);
     }
 
+    this.autoFilter.drawButtons(topLeftCell, bottomRightCell);
+
     // Before the headers, which paint over the bands' ends
     this.drawFocusCell();
 
@@ -3094,6 +3212,7 @@ export default class WorksheetCanvas {
     this.drawExtendToArea();
     this.drawActiveRanges(topLeftCell, bottomRightCell);
     this.drawCutRange();
+    this.autoFilter.drawOutline(topLeftCell, bottomRightCell);
 
     this.frame = null;
   }

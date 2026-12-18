@@ -4,6 +4,7 @@ import type {
   NamedFunction,
   NamedFunctionInput,
 } from "@ironcalc/wasm";
+import { getTokens } from "@ironcalc/wasm";
 import {
   ArrowLeft,
   Copy,
@@ -18,7 +19,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../../Button/Button";
 import { IconButton } from "../../Button/IconButton";
@@ -71,6 +72,31 @@ const toFunctionInput = (f: NamedFunction): NamedFunctionInput => ({
   })),
   formula: f.formula,
 });
+
+const withArgumentBadges = (formula: string, names: string[]) => {
+  // Token positions count code points, not UTF-16 units
+  const chars = Array.from(formula);
+  const parts: ReactNode[] = [];
+  let last = 0;
+  for (const { token, end } of getTokens(formula)) {
+    if (
+      typeof token === "object" &&
+      "Ident" in token &&
+      names.includes(token.Ident)
+    ) {
+      const start = end - Array.from(token.Ident).length;
+      parts.push(
+        chars.slice(last, start).join(""),
+        <span key={start} className="ic-named-functions-argument-badge">
+          {token.Ident}
+        </span>,
+      );
+      last = end;
+    }
+  }
+  parts.push(chars.slice(last).join(""));
+  return parts;
+};
 
 /** The named ranges and the named functions of the workbook */
 const NamedRanges = ({
@@ -252,6 +278,26 @@ const NamedRanges = ({
       editFunction: t("named_functions.edit_function"),
     }[view.kind];
 
+    // A new name is a range or a function; an existing one can't change
+    const kindToggle =
+      view.kind === "new" ? (
+        <div className="ic-named-ranges-kind-toggle">
+          <ToggleButton
+            fullWidth
+            size="md"
+            value={view.type}
+            options={[
+              { value: "range", label: t("name_manager_dialog.kind_range") },
+              {
+                value: "function",
+                label: t("name_manager_dialog.kind_function"),
+              },
+            ]}
+            onChange={(type) => setView({ kind: "new", type })}
+          />
+        </div>
+      ) : null;
+
     return (
       <div className="ic-named-ranges-container">
         <div className="ic-named-ranges-edit-header">
@@ -272,29 +318,10 @@ const NamedRanges = ({
           </Tooltip>
         </div>
         <div className="ic-named-ranges-content">
-          {/* A new name is a range or a function; an existing one can't change */}
-          {view.kind === "new" ? (
-            <div className="ic-named-ranges-kind-toggle">
-              <ToggleButton
-                fullWidth
-                value={view.type}
-                options={[
-                  {
-                    value: "range",
-                    label: t("name_manager_dialog.kind_range"),
-                  },
-                  {
-                    value: "function",
-                    label: t("name_manager_dialog.kind_function"),
-                  },
-                ]}
-                onChange={(type) => setView({ kind: "new", type })}
-              />
-            </div>
-          ) : null}
           <div className="ic-named-ranges-editor">
             {isFunction ? (
               <EditNamedFunction
+                kindToggle={kindToggle}
                 model={model}
                 editing={view.kind === "editFunction" ? view.editing : null}
                 initial={
@@ -308,6 +335,7 @@ const NamedRanges = ({
               />
             ) : (
               <EditNamedRange
+                kindToggle={kindToggle}
                 name={name}
                 scope={scopeName}
                 formula={formula}
@@ -633,7 +661,11 @@ const NamedRanges = ({
                           aria-label={t("named_functions.title")}
                         />
                       </span>
-                      {f.name}({f.parameters.map((p) => p.name).join(", ")})
+                      {f.name}(
+                      {f.parameters
+                        .map((p) => (p.optional ? `[${p.name}]` : p.name))
+                        .join(", ")}
+                      )
                       {f.hidden ? (
                         <Tooltip title={t("name_manager_dialog.hidden")}>
                           <span className="ic-named-ranges-hidden-icon">
@@ -650,7 +682,10 @@ const NamedRanges = ({
                         : "[Global]"}
                     </div>
                     <div className="ic-named-ranges-formula-text">
-                      {f.formula}
+                      {withArgumentBadges(
+                        f.formula,
+                        f.parameters.map((p) => p.name),
+                      )}
                     </div>
                     {f.description ? (
                       <div className="ic-named-ranges-comment-text">

@@ -12,10 +12,16 @@ use std::f64::consts::PI;
 
 impl<'a> Model<'a> {
     pub(crate) fn fn_min(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
+        // A union of references, `(A1:A3,C1:C3)`, is taken area by area
+        let args = self.union_areas_as_arguments(args, cell);
+        let args: &[Node] = &args;
         self.min_or_max(args, cell, f64::min)
     }
 
     pub(crate) fn fn_max(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
+        // A union of references, `(A1:A3,C1:C3)`, is taken area by area
+        let args = self.union_areas_as_arguments(args, cell);
+        let args: &[Node] = &args;
         self.min_or_max(args, cell, f64::max)
     }
 
@@ -76,7 +82,7 @@ impl<'a> Model<'a> {
                 error @ CalcResult::Error { .. } => return error,
                 // An argument left out, as in `MAX(,-1)`, counts as 0
                 CalcResult::EmptyArg => result = pick(0.0, result),
-                CalcResult::EmptyCell | CalcResult::Lambda(_) => {}
+                CalcResult::EmptyCell | CalcResult::Lambda(_) | CalcResult::Union(_) => {}
             };
         }
         if result.is_nan() || result.is_infinite() {
@@ -241,6 +247,18 @@ impl<'a> Model<'a> {
         }
     }
 
+    /// The sum of the numbers in a range. Text and booleans are not counted.
+    fn sum_of_range(
+        &mut self,
+        left: CellReferenceIndex,
+        right: CellReferenceIndex,
+        cell: CellReferenceIndex,
+    ) -> Result<f64, CalcResult> {
+        let mut result = 0.0;
+        self.for_each_number_in_range(left, right, cell, |value| result += value)?;
+        Ok(result)
+    }
+
     /// SUM(number1, [number2], ...)
     ///
     /// The SUM function adds values. You can add individual values, cell references or ranges or a mix of all three.
@@ -284,12 +302,19 @@ impl<'a> Model<'a> {
                 _ => arg,
             };
 
-            match self.evaluate_node_in_context(arg, cell) {
-                CalcResult::Range { left, right } => {
-                    if let Err(error) = self.for_each_number_in_range(left, right, cell, |value| {
-                        result += value;
-                    }) {
-                        return error;
+            // SUM takes a union of references, `SUM((A1:A3,C1:C3))`
+            match self.evaluate_node_or_union(arg, cell) {
+                CalcResult::Range { left, right } => match self.sum_of_range(left, right, cell) {
+                    Ok(value) => result += value,
+                    Err(error) => return error,
+                },
+                // each area is added, a cell that is in two of them twice
+                CalcResult::Union(areas) => {
+                    for area in areas {
+                        match self.sum_of_range(area.left, area.right, cell) {
+                            Ok(value) => result += value,
+                            Err(error) => return error,
+                        }
                     }
                 }
                 CalcResult::Array(array) => {
@@ -386,6 +411,9 @@ impl<'a> Model<'a> {
     ///   referenced cell and errors are propagated.
     /// - **Args evaluating to CalcResult::Error**: Errors are propagated.
     pub(crate) fn fn_product(&mut self, args: &[Node], cell: CellReferenceIndex) -> CalcResult {
+        // A union of references, `(A1:A3,C1:C3)`, is taken area by area
+        let args = self.union_areas_as_arguments(args, cell);
+        let args: &[Node] = &args;
         if args.is_empty() {
             return CalcResult::new_args_number_error(cell);
         }

@@ -9,20 +9,20 @@ impl<'a> Model<'a> {
         arg: &Node,
         cell: CellReferenceIndex,
     ) -> Result<Vec<f64>, CalcResult> {
-        let raw = match self.evaluate_node_in_context(arg, cell) {
+        // The array can be a union of references, `(A1:A3,C1:C3)`
+        let raw = match self.evaluate_node_or_union(arg, cell) {
             CalcResult::Range { left, right } => {
                 let v = self.values_from_range(left, right)?;
                 v.into_iter().flatten().collect::<Vec<_>>()
             }
+            CalcResult::Union(areas) => {
+                let v = self.values_from_union(&areas)?;
+                v.into_iter().flatten().collect::<Vec<_>>()
+            }
             CalcResult::Array(arr) => match self.values_from_array(arr) {
                 Ok(v) => v.into_iter().flatten().collect::<Vec<_>>(),
-                Err(e) => {
-                    return Err(CalcResult::new_error(
-                        Error::VALUE,
-                        cell,
-                        format!("{:?}", e),
-                    ))
-                }
+                // An error in the array is the result
+                Err(e) => return Err(CalcResult::new_error(e, cell, "Error in array".to_string())),
             },
             CalcResult::Number(n) => vec![n],
             CalcResult::EmptyCell | CalcResult::EmptyArg => vec![],

@@ -4,7 +4,9 @@ use crate::drawings::{Drawing, Media};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, fmt::Display, str::FromStr};
 
-use crate::{cf_types::ConditionalFormatting, expressions::token::Error};
+use crate::{
+    autofilters::types::AutoFilter, cf_types::ConditionalFormatting, expressions::token::Error,
+};
 
 fn default_as_false() -> bool {
     false
@@ -361,6 +363,29 @@ impl MergedCell {
     }
 }
 
+/// A formula as it is stored in a worksheet, see `Worksheet::shared_formulas`
+#[derive(Encode, Decode, Debug, PartialEq, Eq, Hash, Clone)]
+pub enum StoredFormula {
+    /// In R1C1, with the `en` locale and in English
+    Valid(String),
+    /// Boxed so that the valid ones, nearly all of them, take no more than a
+    /// `String`
+    Invalid(Box<InvalidFormula>),
+}
+
+/// A formula that could not be parsed, and what is needed to read it again as
+/// it was typed. It is an error until it is typed again, even if it could be
+/// parsed later.
+#[derive(Encode, Decode, Debug, PartialEq, Eq, Hash, Clone)]
+pub struct InvalidFormula {
+    /// As it was typed, in A1 and without the `=`
+    pub formula: String,
+    /// The locale it was typed in ("de")
+    pub locale: String,
+    /// The code of the language it was typed in ("de")
+    pub language: String,
+}
+
 /// Internal representation of a worksheet Excel object
 #[derive(Encode, Decode, Debug, PartialEq, Clone)]
 pub struct Worksheet {
@@ -369,7 +394,7 @@ pub struct Worksheet {
     pub rows: Vec<Row>,
     pub name: String,
     pub sheet_data: SheetData,
-    pub shared_formulas: Vec<String>,
+    pub shared_formulas: Vec<StoredFormula>,
     pub sheet_id: u32,
     pub state: SheetState,
     pub color: Color,
@@ -384,6 +409,8 @@ pub struct Worksheet {
     pub links: HashMap<(i32, i32), Link>,
     /// Images and charts over the cells, in the order they are drawn.
     pub drawings: Vec<Drawing>,
+    /// The autofilter of the worksheet, if any
+    pub auto_filter: Option<AutoFilter>,
 }
 
 /// Internal representation of Excel's sheet_data

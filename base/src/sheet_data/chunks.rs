@@ -391,6 +391,40 @@ impl SheetData {
         self.forget_used_area();
     }
 
+    /// Reorders the rows from `first_row` on, as sorting them does, but only the
+    /// cells from `first_column` to `last_column`, both included: the cells that
+    /// were in row `first_row + order[i]` end up in row `first_row + i`. The
+    /// cells in other columns stay where they are.
+    /// `order` must be a permutation of `0..order.len()`.
+    pub fn permute_rows(
+        &mut self,
+        first_row: i32,
+        first_column: i32,
+        last_column: i32,
+        order: &[i32],
+    ) {
+        let taken: Vec<Vec<(i32, Cell)>> = order
+            .iter()
+            .map(|offset| {
+                let row = first_row + offset;
+                let columns: Vec<i32> = self
+                    .cells_in_row_between(row, first_column, last_column)
+                    .map(|(column, _)| column)
+                    .collect();
+                columns
+                    .into_iter()
+                    .filter_map(|column| Some((column, self.remove_cell(row, column)?)))
+                    .collect()
+            })
+            .collect();
+        for (index, cells) in taken.into_iter().enumerate() {
+            let row = first_row + index as i32;
+            for (column, cell) in cells {
+                self.set_cell(row, column, cell);
+            }
+        }
+    }
+
     /// Moves every row from `first_row` on by `delta` rows: row `r` becomes
     /// row `r + delta`, cells and all. This is what inserting rows above
     /// `first_row` does, and deleting them: with a negative `delta` the rows

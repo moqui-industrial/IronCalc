@@ -24,6 +24,10 @@ pub(super) fn load_workbook<R: Read + std::io::Seek>(
         .find(|n| n.has_tag_name("workbookPr"))
         .map(|n| matches!(n.attribute("date1904"), Some("1") | Some("true")))
         .unwrap_or(false);
+    let full_calc_on_load = doc
+        .descendants()
+        .find(|n| n.has_tag_name("calcPr"))
+        .is_some_and(|n| matches!(n.attribute("fullCalcOnLoad"), Some("1") | Some("true")));
     // Get the sheets
     let sheet_nodes: Vec<&XmlNode> = doc
         .descendants()
@@ -60,6 +64,11 @@ pub(super) fn load_workbook<R: Read + std::io::Seek>(
         .collect();
     for node in name_nodes {
         let name = get_attribute(node, "name")?.to_string();
+        // The range of the autofilter of a sheet, we read it from the sheet itself
+        // and it is written again when exporting
+        if name == "_xlnm._FilterDatabase" {
+            continue;
+        }
         let formula = node.text().unwrap_or("").to_string();
         // NOTE: In Excel the `localSheetId` is just the index of the worksheet and unrelated to the sheetId
         let sheet_id = match node.attribute("localSheetId") {
@@ -85,5 +94,6 @@ pub(super) fn load_workbook<R: Read + std::io::Seek>(
         worksheets: sheets,
         defined_names,
         date1904,
+        full_calc_on_load,
     })
 }

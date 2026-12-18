@@ -1,6 +1,7 @@
 #![deny(missing_docs)]
 
 use crate::{
+    autofilters::sort::inverse_row_order,
     cf_types::ConditionalFormatting,
     constants::COLUMN_WIDTH_FACTOR,
     expressions::types::Area,
@@ -15,6 +16,8 @@ use crate::user_model::history::{Diff, DiffList};
 impl<'a> UserModel<'a> {
     pub(super) fn apply_undo_diff_list(&mut self, diff_list: &DiffList) -> Result<(), String> {
         let mut needs_evaluation = false;
+        // The sheet in which rows or columns were hidden, if any
+        let mut hidden_in_sheet = None;
         for diff in diff_list.iter().rev() {
             match diff {
                 Diff::SetCellValue {
@@ -131,6 +134,9 @@ impl<'a> UserModel<'a> {
                     old_value,
                 } => {
                     self.model.set_column_hidden(*sheet, *column, *old_value)?;
+                    if *old_value {
+                        hidden_in_sheet = Some(*sheet);
+                    }
                 }
                 Diff::SetRowHidden {
                     sheet,
@@ -138,7 +144,12 @@ impl<'a> UserModel<'a> {
                     new_value: _,
                     old_value,
                 } => {
+                    // Functions like SUBTOTAL depend on the hidden rows
+                    needs_evaluation = true;
                     self.model.set_row_hidden(*sheet, *row, *old_value)?;
+                    if *old_value {
+                        hidden_in_sheet = Some(*sheet);
+                    }
                 }
                 Diff::SetRowHeight {
                     sheet,
@@ -696,7 +707,41 @@ impl<'a> UserModel<'a> {
                     needs_evaluation = true;
                     self.model.workbook.worksheet_mut(*sheet)?.merged_cells = old_value.clone();
                 }
+                Diff::SetAutoFilter {
+                    sheet,
+                    old_value,
+                    new_value: _,
+                } => {
+                    // SUBTOTAL depends on the rows being hidden by a filter or by hand
+                    needs_evaluation = true;
+                    let worksheet = self.model.workbook.worksheet_mut(*sheet)?;
+                    worksheet.auto_filter = old_value.as_ref().clone();
+                    // what reads the filter is not known: everything runs
+                    worksheet.sheet_data.note_anything_changed();
+                }
+                Diff::SortRows {
+                    sheet,
+                    row,
+                    first_column,
+                    last_column,
+                    order,
+                } => {
+                    needs_evaluation = true;
+                    // A formula that did not spill before the sort might spill now, and
+                    // arrays cannot be sorted. The evaluation spills them again.
+                    self.model.reset_dynamic_array_spills(*sheet)?;
+                    self.model.permute_rows(
+                        *sheet,
+                        *row,
+                        *first_column,
+                        *last_column,
+                        &inverse_row_order(order),
+                    )?;
+                }
             }
+        }
+        if let Some(sheet) = hidden_in_sheet {
+            self.move_selection_to_visible_cell(sheet)?;
         }
         if needs_evaluation {
             self.evaluate_if_not_paused();
@@ -707,6 +752,8 @@ impl<'a> UserModel<'a> {
     /// Applies diff list
     pub(super) fn apply_diff_list(&mut self, diff_list: &DiffList) -> Result<(), String> {
         let mut needs_evaluation = false;
+        // The sheet in which rows or columns were hidden, if any
+        let mut hidden_in_sheet = None;
         for diff in diff_list {
             match diff {
                 Diff::SetCellValue {
@@ -749,6 +796,9 @@ impl<'a> UserModel<'a> {
                     old_value: _,
                 } => {
                     self.model.set_column_hidden(*sheet, *column, *new_value)?;
+                    if *new_value {
+                        hidden_in_sheet = Some(*sheet);
+                    }
                 }
                 Diff::SetRowHidden {
                     sheet,
@@ -756,7 +806,12 @@ impl<'a> UserModel<'a> {
                     new_value,
                     old_value: _,
                 } => {
+                    // Functions like SUBTOTAL depend on the hidden rows
+                    needs_evaluation = true;
                     self.model.set_row_hidden(*sheet, *row, *new_value)?;
+                    if *new_value {
+                        hidden_in_sheet = Some(*sheet);
+                    }
                 }
                 Diff::SetRowHeight {
                     sheet,
@@ -1191,9 +1246,35 @@ impl<'a> UserModel<'a> {
                     needs_evaluation = true;
                     self.model.workbook.worksheet_mut(*sheet)?.merged_cells = new_value.clone();
                 }
+                Diff::SetAutoFilter {
+                    sheet,
+                    old_value: _,
+                    new_value,
+                } => {
+                    // SUBTOTAL depends on the rows being hidden by a filter or by hand
+                    needs_evaluation = true;
+                    let worksheet = self.model.workbook.worksheet_mut(*sheet)?;
+                    worksheet.auto_filter = new_value.as_ref().clone();
+                    // what reads the filter is not known: everything runs
+                    worksheet.sheet_data.note_anything_changed();
+                }
+                Diff::SortRows {
+                    sheet,
+                    row,
+                    first_column,
+                    last_column,
+                    order,
+                } => {
+                    needs_evaluation = true;
+                    self.model
+                        .permute_rows(*sheet, *row, *first_column, *last_column, order)?;
+                }
             }
         }
 
+        if let Some(sheet) = hidden_in_sheet {
+            self.move_selection_to_visible_cell(sheet)?;
+        }
         if needs_evaluation {
             self.evaluate_if_not_paused();
         }

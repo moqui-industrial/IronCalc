@@ -6,6 +6,18 @@ import {
   increaseDecimalPlaces,
 } from "../src/components/FormatMenu/formatUtil";
 import { getFullRangeToString, isNavigationKey } from "../src/components/util";
+import { darkModeColor } from "../src/components/WorksheetCanvas/util";
+
+test("darkModeColor turns dark text light and keeps the hue", () => {
+  expect(darkModeColor("#000000")).toBe("#FFFFFF");
+  expect(darkModeColor("#002060")).toBe("#9FBFFF");
+  expect(darkModeColor("#FFFF00")).toBe("#FFFF00");
+  // too dark after the flip: mixed with white
+  expect(darkModeColor("#0000FF")).toBe("#7676FF");
+  expect(darkModeColor("#ff0000")).toBe("#FF5E5E");
+  expect(darkModeColor("#FFFFFF")).toBe("#808080");
+  expect(darkModeColor("")).toBe("");
+});
 
 test("checks arrow left is a navigation key", () => {
   expect(isNavigationKey("ArrowLeft")).toBe(true);

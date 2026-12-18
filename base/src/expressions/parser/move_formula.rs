@@ -1,4 +1,6 @@
 use super::{
+    intersection_operand_needs_parentheses, percentage_operand_needs_parentheses,
+    range_operand_needs_parentheses,
     stringify::{defined_name_to_string, stringify_reference, DisplaceData},
     ArrayNode, Node, Reference,
 };
@@ -99,7 +101,7 @@ pub(crate) fn to_string_array_node(
         }
         ArrayNode::Number(number) => format_number_locale(*number, locale),
         ArrayNode::String(value) => format!("\"{value}\""),
-        ArrayNode::Error(kind) => format!("{kind}"),
+        ArrayNode::Error(kind) => kind.to_localized_error_string(language),
         ArrayNode::Empty => "0".to_string(),
     }
 }
@@ -179,6 +181,7 @@ fn to_string_moved(
                 },
                 false,
                 false,
+                language,
             )
         }
         RangeKind {
@@ -273,6 +276,7 @@ fn to_string_moved(
                 },
                 full_row,
                 full_column,
+                language,
             );
             let s2 = stringify_reference(
                 Some(&context),
@@ -287,6 +291,7 @@ fn to_string_moved(
                 },
                 full_row,
                 full_column,
+                language,
             );
             format!("{s1}:{s2}")
         }
@@ -319,6 +324,7 @@ fn to_string_moved(
                 },
                 false,
                 false,
+                language,
             )
         }
         WrongRangeKind {
@@ -357,6 +363,7 @@ fn to_string_moved(
                 },
                 full_row,
                 full_column,
+                language,
             );
             let s2 = stringify_reference(
                 Some(&context),
@@ -371,14 +378,44 @@ fn to_string_moved(
                 },
                 full_row,
                 full_column,
+                language,
             );
             format!("{s1}:{s2}")
         }
-        OpRangeKind { left, right } => format!(
-            "{}:{}",
-            to_string_moved(left, move_context, locale, language),
-            to_string_moved(right, move_context, locale, language),
-        ),
+        OpRangeKind { left, right } => {
+            let end = |node: &Node| {
+                let s = to_string_moved(node, move_context, locale, language);
+                if range_operand_needs_parentheses(node) {
+                    format!("({s})")
+                } else {
+                    s
+                }
+            };
+            format!("{}:{}", end(left), end(right))
+        }
+        OpIntersectKind { left, right } => {
+            let operand = |node: &Node, is_right: bool| {
+                let s = to_string_moved(node, move_context, locale, language);
+                if intersection_operand_needs_parentheses(node, is_right) {
+                    format!("({s})")
+                } else {
+                    s
+                }
+            };
+            format!("{} {}", operand(left, false), operand(right, true))
+        }
+        OpUnionKind(areas) => {
+            let separator = if locale.numbers.symbols.decimal == "." {
+                ","
+            } else {
+                ";"
+            };
+            let areas: Vec<String> = areas
+                .iter()
+                .map(|area| to_string_moved(area, move_context, locale, language))
+                .collect();
+            format!("({})", areas.join(separator))
+        }
         OpConcatenateKind { left, right } => format!(
             "{}&{}",
             to_string_moved(left, move_context, locale, language),
@@ -441,7 +478,9 @@ fn to_string_moved(
             let mut first_row = true;
             let mut matrix_string = String::new();
 
-            // Each element in `args` is assumed to be one "row" (itself a `Vec<T>`).
+            // Each element in `args` is one row. Rows are separated by the row
+            // separator and the whole matrix is enclosed in a single pair of
+            // braces: {1,2;3,4}. This must match `stringify`.
             let row_separator = if locale.numbers.symbols.decimal == "." {
                 ';'
             } else {
@@ -450,29 +489,19 @@ fn to_string_moved(
             let col_separator = if row_separator == ';' { ',' } else { ';' };
             for row in args {
                 if !first_row {
-                    matrix_string.push(col_separator);
+                    matrix_string.push(row_separator);
                 } else {
                     first_row = false;
                 }
-
-                // Build the string for the current row
                 let mut first_col = true;
-                let mut row_string = String::new();
                 for el in row {
                     if !first_col {
-                        row_string.push(row_separator);
+                        matrix_string.push(col_separator);
                     } else {
                         first_col = false;
                     }
-
-                    // Reuse your existing element-stringification function
-                    row_string.push_str(&to_string_array_node(el, locale, language));
+                    matrix_string.push_str(&to_string_array_node(el, locale, language));
                 }
-
-                // Enclose the row in braces
-                matrix_string.push('{');
-                matrix_string.push_str(&row_string);
-                matrix_string.push('}');
             }
 
             // Enclose the whole matrix in braces
@@ -509,13 +538,17 @@ fn to_string_moved(
                     format!("-{x}")
                 }
             }
-            OpUnary::Percentage => format!(
-                "{}%",
-                to_string_moved(right, move_context, locale, language)
-            ),
+            OpUnary::Percentage => {
+                let operand = to_string_moved(right, move_context, locale, language);
+                if percentage_operand_needs_parentheses(right) {
+                    format!("({operand})%")
+                } else {
+                    format!("{operand}%")
+                }
+            }
         },
-        ErrorKind(kind) => format!("{kind}"),
-        ParseErrorKind { formula, .. } => formula.to_string(),
+        ErrorKind(kind) => kind.to_localized_error_string(language),
+        ParseErrorKind(error) => error.formula.to_string(),
         EmptyArgKind => "".to_string(),
         ImplicitIntersection {
             automatic: _,

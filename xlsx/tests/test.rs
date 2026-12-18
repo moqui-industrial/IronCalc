@@ -2,7 +2,7 @@
 #![allow(clippy::panic)]
 
 use ironcalc::export::save_to_xlsx;
-use ironcalc::import::{load_from_xlsx, load_from_xlsx_bytes};
+use ironcalc::import::{load_from_xlsx, load_from_xlsx_bytes, load_from_xlsx_bytes_cached};
 use ironcalc_base::types::{Color, HorizontalAlignment, Link, MergedCell, VerticalAlignment};
 use ironcalc_base::{Model, UserModel, ROW_HEIGHT_FACTOR};
 use std::fs;
@@ -44,8 +44,8 @@ fn test_load_from_xlsx_bytes() {
     let mut file = fs::File::open(file_path).unwrap();
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes).unwrap();
-    let workbook = load_from_xlsx_bytes(&bytes, "home", "en", "UTC").unwrap();
-    assert_eq!(workbook.worksheets.len(), 10);
+    let model = load_from_xlsx_bytes(&bytes, "home", "en", "UTC", "en").unwrap();
+    assert_eq!(model.workbook.worksheets.len(), 10);
 }
 
 #[test]
@@ -147,6 +147,34 @@ fn test_split() {
         .workbook;
     assert_eq!(model.worksheets[0].frozen_rows, 0);
     assert_eq!(model.worksheets[0].frozen_columns, 0);
+}
+
+#[test]
+fn test_frozen_split() {
+    // Excel writes state="frozenSplit" when the panes were split before being
+    // frozen. Those are frozen panes just like state="frozen" (#1826, #1839)
+    let model = load_from_xlsx("tests/FROZEN_SPLIT_issue_1839.xlsx", "en", "UTC", "en")
+        .unwrap()
+        .workbook;
+    // (sheet name, frozen rows, frozen columns)
+    let expected = [
+        // <pane ySplit="2" state="frozenSplit"/>
+        ("rows", 2, 0),
+        // <pane xSplit="1" state="frozenSplit"/>
+        ("columns", 0, 1),
+        // <pane xSplit="3" ySplit="2" state="frozenSplit"/>
+        ("both", 2, 3),
+        // <pane xSplit="1" ySplit="1" state="frozen"/>
+        ("plain frozen", 1, 1),
+        // <pane xSplit="3000" ySplit="1500" state="split"/> is not frozen
+        ("split", 0, 0),
+    ];
+    assert_eq!(model.worksheets.len(), expected.len());
+    for (worksheet, (name, frozen_rows, frozen_columns)) in model.worksheets.iter().zip(expected) {
+        assert_eq!(worksheet.name, name);
+        assert_eq!(worksheet.frozen_rows, frozen_rows, "sheet '{name}'");
+        assert_eq!(worksheet.frozen_columns, frozen_columns, "sheet '{name}'");
+    }
 }
 
 fn test_model_has_correct_styles(model: &Model) {
@@ -507,9 +535,11 @@ fn test_dynamic_arrays() {
     let model = load_from_xlsx("tests/dynamic_arrays.xlsx", "en", "UTC", "en").unwrap();
     let temp_file_name = "temp_file_test_dynamic_arrays.xlsx";
     save_to_xlsx(&model, temp_file_name).unwrap();
-    let model2 = load_from_xlsx(temp_file_name, "en", "UTC", "en").unwrap();
+    // The values in the file, not recalculated (it sets `fullCalcOnLoad`)
+    let bytes = fs::read(temp_file_name).unwrap();
+    let workbook2 = load_from_xlsx_bytes_cached(&bytes, "dynamic_arrays", "en", "UTC").unwrap();
     fs::remove_file(temp_file_name).unwrap();
-    assert_eq_ignoring_metadata_and_name(model.workbook, model2.workbook);
+    assert_eq_ignoring_metadata_and_name(model.workbook, workbook2);
 }
 
 #[test]

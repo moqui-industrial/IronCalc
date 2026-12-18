@@ -53,6 +53,10 @@ const Worksheet = forwardRef(
       // Shared with the toolbar, the keyboard and the host application
       actions: WorkbookActions;
       onEditLink?: (row: number, column: number) => void;
+      // A click on the button of a header cell of the autofilter. `column`
+      // is the column in the autofilter, the first one is 0. Not set if the
+      // workbook is read-only
+      onAutoFilterButton?: (column: number) => void;
       onDeleteLink?: (row: number, column: number) => void;
     },
     ref,
@@ -601,6 +605,7 @@ const Worksheet = forwardRef(
         }
         refresh();
       },
+      onAutoFilterButton: props.onAutoFilterButton,
       canvasElement,
       worksheetElement,
       worksheetCanvas,
@@ -783,6 +788,14 @@ const Worksheet = forwardRef(
             // Starts editing cell
             if (!canEdit) {
               return;
+            }
+            // A double click on a button of the autofilter is two clicks on it
+            const canvas = worksheetCanvas.current;
+            if (canvas) {
+              const { x, y } = canvas.eventCoordinates(event);
+              if (canvas.getAutoFilterButtonAt(x, y)) {
+                return;
+              }
             }
             const { sheet, row, column } = model.getSelectedView();
             const text = model.getCellContent(sheet, row, column);
@@ -1118,6 +1131,19 @@ const Worksheet = forwardRef(
             };
           })()}
           frozenRowsCount={model.getFrozenRowsCount(model.getSelectedSheet())}
+          hiddenRowsCount={(() => {
+            // Not a loop over the range: it can span every row of the sheet
+            const view = model.getSelectedView();
+            const [rowStart, , rowEnd] = view.range;
+            return model
+              .getRowSizes(view.sheet)
+              .runs.filter(
+                (run) =>
+                  run.size === 0 &&
+                  run.first >= rowStart &&
+                  run.first <= rowEnd,
+              ).length;
+          })()}
         />
         <Alert
           open={rowColErrorTitle !== null}

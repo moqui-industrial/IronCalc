@@ -190,6 +190,14 @@ impl<'a> Lexer<'a> {
         Ok(())
     }
 
+    /// True if a space follows what was read so far. Between two references
+    /// that space is the intersection operator.
+    pub fn has_whitespace_ahead(&self) -> bool {
+        self.chars
+            .get(self.position)
+            .is_some_and(|c| c.is_whitespace())
+    }
+
     /// Checks the next token without advancing position
     /// See also [advance_token](Self::advance_token)
     pub fn peek_token(&mut self) -> TokenType {
@@ -342,10 +350,12 @@ impl<'a> Lexer<'a> {
                             let position = self.position;
                             self.position -= 1;
                             let name = self.consume_identifier();
-                            let position_indent = self.position;
 
                             let peek_char = self.peek_char();
-                            let next_char_is_colon = self.peek_char() == Some(':');
+                            // `C : D` is the column range `C:D`
+                            let colon_ahead =
+                                self.chars.get(self.skip_whitespace_from(self.position))
+                                    == Some(&':');
 
                             if peek_char == Some('!') {
                                 // reference
@@ -361,14 +371,14 @@ impl<'a> Lexer<'a> {
                             } else if name_upper == self.language.booleans.r#false {
                                 return TokenType::Boolean(false);
                             }
-                            if self.peek_char() == Some('(') {
+                            if peek_char == Some('(') {
                                 return TokenType::Ident(name);
                             }
                             if self.mode == LexerMode::A1 {
                                 let parsed_reference = utils::parse_reference_a1(&name_upper);
                                 if parsed_reference.is_some()
                                     || (utils::is_valid_column(name_upper.trim_start_matches('$'))
-                                        && next_char_is_colon)
+                                        && colon_ahead)
                                 {
                                     self.position = position - 1;
                                     match self.consume_range_a1() {
@@ -390,19 +400,6 @@ impl<'a> Lexer<'a> {
                                             }
                                         }
                                         Err(error) => {
-                                            // This could be the range operator: ":"
-                                            if let Some(r) = parsed_reference {
-                                                if next_char_is_colon {
-                                                    self.position = position_indent;
-                                                    return TokenType::Reference {
-                                                        sheet: None,
-                                                        row: r.row,
-                                                        column: r.column,
-                                                        absolute_column: r.absolute_column,
-                                                        absolute_row: r.absolute_row,
-                                                    };
-                                                }
-                                            }
                                             self.position = self.len;
                                             return TokenType::Illegal(error);
                                         }
@@ -461,18 +458,6 @@ impl<'a> Lexer<'a> {
                                         }
                                     }
                                     Err(error) => {
-                                        self.position = position - 1;
-                                        if let Ok(r) = self.consume_reference_r1c1() {
-                                            if self.peek_char() == Some(':') {
-                                                return TokenType::Reference {
-                                                    sheet: None,
-                                                    row: r.row,
-                                                    column: r.column,
-                                                    absolute_column: r.absolute_column,
-                                                    absolute_row: r.absolute_row,
-                                                };
-                                            }
-                                        }
                                         self.position = pos;
 
                                         if is_valid_r1c1_identifier(&name, self.peek_char()) {
@@ -713,49 +698,56 @@ impl<'a> Lexer<'a> {
         Ok(chars)
     }
 
-    // Reads an error from the input stream
+    // Reads an error from the input stream, the `#` already consumed.
+    // Errors are case-insensitive, like booleans and function names: `#n/a`
+    // is `#N/A`.
     fn consume_error(&mut self) -> TokenType {
         let errors = &self.language.errors;
-        let rest_of_formula: String = self.chars[self.position - 1..self.len].iter().collect();
-        if rest_of_formula.starts_with(&errors.r#ref) {
-            self.position += errors.r#ref.chars().count() - 1;
-            return TokenType::Error(Error::REF);
-        } else if rest_of_formula.starts_with(&errors.name) {
-            self.position += errors.name.chars().count() - 1;
-            return TokenType::Error(Error::NAME);
-        } else if rest_of_formula.starts_with(&errors.value) {
-            self.position += errors.value.chars().count() - 1;
-            return TokenType::Error(Error::VALUE);
-        } else if rest_of_formula.starts_with(&errors.div) {
-            self.position += errors.div.chars().count() - 1;
-            return TokenType::Error(Error::DIV);
-        } else if rest_of_formula.starts_with(&errors.na) {
-            self.position += errors.na.chars().count() - 1;
-            return TokenType::Error(Error::NA);
-        } else if rest_of_formula.starts_with(&errors.num) {
-            self.position += errors.num.chars().count() - 1;
-            return TokenType::Error(Error::NUM);
-        } else if rest_of_formula.starts_with(&errors.error) {
-            self.position += errors.error.chars().count() - 1;
-            return TokenType::Error(Error::ERROR);
-        } else if rest_of_formula.starts_with(&errors.nimpl) {
-            self.position += errors.nimpl.chars().count() - 1;
-            return TokenType::Error(Error::NIMPL);
-        } else if rest_of_formula.starts_with(&errors.spill) {
-            self.position += errors.spill.chars().count() - 1;
-            return TokenType::Error(Error::SPILL);
-        } else if rest_of_formula.starts_with(&errors.calc) {
-            self.position += errors.calc.chars().count() - 1;
-            return TokenType::Error(Error::CALC);
-        } else if rest_of_formula.starts_with(&errors.null) {
-            self.position += errors.null.chars().count() - 1;
-            return TokenType::Error(Error::NULL);
-        } else if rest_of_formula.starts_with(&errors.circ) {
-            self.position += errors.circ.chars().count() - 1;
-            return TokenType::Error(Error::CIRC);
+        let start = self.position - 1;
+        let candidates = [
+            (&errors.r#ref, Error::REF),
+            (&errors.name, Error::NAME),
+            (&errors.value, Error::VALUE),
+            (&errors.div, Error::DIV),
+            (&errors.na, Error::NA),
+            (&errors.num, Error::NUM),
+            (&errors.error, Error::ERROR),
+            (&errors.nimpl, Error::NIMPL),
+            (&errors.spill, Error::SPILL),
+            (&errors.calc, Error::CALC),
+            (&errors.null, Error::NULL),
+            (&errors.circ, Error::CIRC),
+        ];
+        for (text, error) in candidates {
+            if let Some(end) = self.match_ignore_case(start, text) {
+                self.position = end;
+                return TokenType::Error(error);
+            }
         }
         // If it is not an error it _might_ be a spill operator.
         TokenType::Spill
+    }
+
+    // If the input at `start` is `text`, ignoring case, returns the position
+    // right after it.
+    fn match_ignore_case(&self, start: usize, text: &str) -> Option<usize> {
+        let mut position = start;
+        for expected in text.chars() {
+            let found = *self.chars.get(position)?;
+            if !found.to_lowercase().eq(expected.to_lowercase()) {
+                return None;
+            }
+            position += 1;
+        }
+        Some(position)
+    }
+
+    // The first position at or after `position` that is not whitespace
+    fn skip_whitespace_from(&self, mut position: usize) -> usize {
+        while position < self.len && self.chars[position].is_whitespace() {
+            position += 1;
+        }
+        position
     }
 
     fn consume_whitespace(&mut self) {

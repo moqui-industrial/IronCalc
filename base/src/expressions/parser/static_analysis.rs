@@ -109,7 +109,7 @@ fn add_implicit_intersection_to_ranges(node: &mut Node, add: bool) {
         | Node::StringKind(_)
         | Node::ErrorKind(_)
         | Node::EmptyArgKind
-        | Node::ParseErrorKind { .. }
+        | Node::ParseErrorKind(_)
         | Node::WrongReferenceKind { .. }
         | Node::WrongRangeKind { .. }
         | Node::NamedFunctionKind { .. }
@@ -176,6 +176,18 @@ fn add_implicit_intersection_to_ranges(node: &mut Node, add: bool) {
                 }
             }
         }
+        // What two references share is a range like any other
+        Node::OpIntersectKind { .. } => {
+            if add {
+                *node = Node::ImplicitIntersection {
+                    automatic: true,
+                    child: Box::new(node.clone()),
+                }
+            }
+        }
+        // A union is not a range: it has no cell to intersect with. It only
+        // means something to the function it is an argument of.
+        Node::OpUnionKind(_) => {}
 
         // operations
         Node::UnaryKind { right, .. } => add_implicit_intersection(right, add),
@@ -274,7 +286,7 @@ pub fn remove_redundant_implicit_intersection(node: &mut Node, add: bool) {
         | Node::StringKind(_)
         | Node::ErrorKind(_)
         | Node::EmptyArgKind
-        | Node::ParseErrorKind { .. }
+        | Node::ParseErrorKind(_)
         | Node::WrongReferenceKind { .. }
         | Node::WrongRangeKind { .. }
         | Node::NamedFunctionKind { .. }
@@ -282,6 +294,8 @@ pub fn remove_redundant_implicit_intersection(node: &mut Node, add: bool) {
         | Node::ReferenceKind { .. }
         | Node::RangeKind { .. }
         | Node::OpRangeKind { .. }
+        | Node::OpIntersectKind { .. }
+        | Node::OpUnionKind(_)
         | Node::DefinedNameKind { .. }
         | Node::NamedVariableKind { .. }
         | Node::TableNameKind(_)
@@ -383,7 +397,7 @@ pub(crate) fn run_static_analysis_on_node(node: &Node) -> StaticResult {
         | Node::ErrorKind(_)
         | Node::EmptyArgKind => StaticResult::Scalar,
         Node::UnaryKind { right, .. } => run_static_analysis_on_node(right),
-        Node::ParseErrorKind { .. } => {
+        Node::ParseErrorKind(_) => {
             // StaticResult::Unknown is also valid
             StaticResult::Scalar
         }
@@ -426,7 +440,7 @@ pub(crate) fn run_static_analysis_on_node(node: &Node) -> StaticResult {
                 StaticResult::Range(row2 - row1, column2 - column1)
             }
         }
-        Node::OpRangeKind { .. } => {
+        Node::OpRangeKind { .. } | Node::OpIntersectKind { .. } | Node::OpUnionKind(_) => {
             // TODO: We could do a bit better here
             StaticResult::Unknown
         }
@@ -586,8 +600,17 @@ fn static_analysis_indirect(_args: &[Node]) -> StaticResult {
     StaticResult::Unknown
 }
 
-fn static_analysis_index(_args: &[Node]) -> StaticResult {
-    // INDEX has two forms, but they are indistinguishable at parse time.
+fn static_analysis_index(args: &[Node]) -> StaticResult {
+    // With a row and a column that are both written as numbers, and neither
+    // is 0 (the whole column or row), INDEX gives a single cell:
+    // `INDEX(A1:C5,3,1)` or `INDEX((A1:A5,C1:C5),3,1,2)`
+    let is_position = |node: &Node| matches!(node, Node::NumberKind(f) if *f >= 1.0);
+    if let (Some(row), Some(column)) = (args.get(1), args.get(2)) {
+        if is_position(row) && is_position(column) {
+            return StaticResult::Scalar;
+        }
+    }
+    // Otherwise INDEX has two forms that are indistinguishable at parse time.
     StaticResult::Unknown
 }
 
@@ -938,13 +961,27 @@ fn args_signature_textafter(arg_count: usize) -> Vec<Signature> {
 
 fn args_signature_textjoin(arg_count: usize) -> Vec<Signature> {
     if arg_count >= 3 {
+        // The delimiter can be a range too, its values are used in turn
         let mut result = vec![Signature::Vector; arg_count];
-        result[0] = Signature::Scalar;
         result[1] = Signature::Scalar;
         result
     } else {
         vec![Signature::Error; arg_count]
     }
+}
+
+// AGGREGATE(function_num, options, ref1, [ref2], ...) or
+// AGGREGATE(function_num, options, array, k)
+// The fourth argument is a reference in the first form and a number in the
+// second, so it is not intersected
+fn args_signature_aggregate(arg_count: usize) -> Vec<Signature> {
+    if arg_count < 3 {
+        return vec![Signature::Error; arg_count];
+    }
+    let mut result = vec![Signature::Vector; arg_count];
+    result[0] = Signature::Scalar;
+    result[1] = Signature::Scalar;
+    result
 }
 
 fn args_signature_npv(arg_count: usize) -> Vec<Signature> {
@@ -1379,6 +1416,7 @@ fn get_function_args_signature(kind: &Function, arg_count: usize) -> Vec<Signatu
         Function::Delta => args_signature_scalars(arg_count, 1, 1),
         Function::Gestep => args_signature_scalars(arg_count, 1, 1),
         Function::Subtotal => args_signature_npv(arg_count),
+        Function::Aggregate => args_signature_aggregate(arg_count),
         Function::Rand => args_signature_no_args(arg_count),
         Function::Randbetween => args_signature_scalars(arg_count, 2, 0),
         Function::Formulatext => args_signature_scalars(arg_count, 1, 0),
@@ -2065,6 +2103,7 @@ fn static_analysis_on_function(kind: &Function, args: &[Node]) -> StaticResult {
         Function::Delta => not_implemented(args),
         Function::Gestep => not_implemented(args),
         Function::Subtotal => not_implemented(args),
+        Function::Aggregate => StaticResult::Scalar,
         Function::Rand => not_implemented(args),
         Function::Randbetween => scalar_arguments(args),
         Function::Eomonth => scalar_arguments(args),

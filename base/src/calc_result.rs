@@ -22,6 +22,12 @@ pub(crate) enum CalcResult {
         left: CellReferenceIndex,
         right: CellReferenceIndex,
     },
+    /// `(A1:B2,D6:E7)`: several ranges of the same sheet taken as one
+    /// reference. There are always at least two of them, they are kept in the
+    /// order they were written and a cell that is in two of them counts twice.
+    ///
+    /// It is not a value: only a function that takes references can use it.
+    Union(Vec<Range>),
     EmptyCell,
     EmptyArg,
     Array(Vec<Vec<ArrayNode>>),
@@ -84,6 +90,14 @@ impl Ord for CalcResult {
             (CalcResult::EmptyCell, CalcResult::Number(_value2)) => Ordering::Greater,
             (CalcResult::EmptyArg, CalcResult::Number(_value2)) => Ordering::Greater,
             (CalcResult::Number(_value1), CalcResult::EmptyCell) => Ordering::Less,
+            (CalcResult::EmptyCell | CalcResult::EmptyArg, CalcResult::Boolean(_value2)) => {
+                Ordering::Greater
+            }
+            (
+                CalcResult::Number(_) | CalcResult::String(_) | CalcResult::Boolean(_),
+                CalcResult::EmptyArg,
+            ) => Ordering::Less,
+            (CalcResult::Boolean(_value1), CalcResult::EmptyCell) => Ordering::Less,
             (CalcResult::EmptyCell, CalcResult::EmptyCell) => Ordering::Equal,
             (CalcResult::EmptyCell, CalcResult::EmptyArg) => Ordering::Equal,
             (CalcResult::EmptyArg, CalcResult::EmptyCell) => Ordering::Equal,

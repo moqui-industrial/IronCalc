@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::evaluation::EvaluationChanges;
 use crate::{
+    autofilters::types::AutoFilter,
     cf_types::ExtendedStyle,
     constants::{LAST_COLUMN, LAST_ROW},
     expressions::{
@@ -14,9 +15,11 @@ use crate::{
         types::Area,
         utils::{is_valid_column_number, is_valid_row},
     },
-    model::{DefinedNameEntry, FmtSettings, Model, NamedFunctionCheck, NamedFunctionEntry},
+    model::{
+        DefinedNameEntry, FmtSettings, FormattedCell, Model, NamedFunctionCheck, NamedFunctionEntry,
+    },
     types::{
-        Alignment, ArrayKind, BorderItem, Cell, CellType, Col, Color, DateSystem,
+        Alignment, ArrayKind, BorderItem, Cell, CellType, Col, Color, DateSystem, FontScheme,
         HorizontalAlignment, MergedCell, SheetProperties, SheetState, Style, Theme,
         VerticalAlignment,
     },
@@ -117,6 +120,16 @@ fn update_style(old_value: &Style, style_path: &str, value: &str) -> Result<Styl
         }
         "font.color" => {
             style.font.color = Color::from_param(value)?;
+        }
+        "font.name" => {
+            // Excel keeps font names to 31 characters; a font chosen by name
+            // no longer follows the theme's fonts.
+            let name = value.trim();
+            if name.is_empty() || name.chars().count() > 31 {
+                return Err(format!("Invalid value for font name: '{value}'."));
+            }
+            style.font.name = name.to_string();
+            style.font.scheme = FontScheme::None;
         }
         "font.size" => {
             let new_size: i32 = value
@@ -533,11 +546,12 @@ impl<'a> UserModel<'a> {
             .worksheet(sheet)?
             .cell(row, column)
             .map(Cow::into_owned);
-        // If it is a spill cell we want to save the old value as None, because the value of a spill cell is determined by the anchor cell
-        let old_value = if matches!(old_value, Some(Cell::SpillCell { .. })) {
-            None
-        } else {
-            old_value
+        // The value of a spill cell is determined by the anchor cell, so we don't save it.
+        // We do save its style: undo puts back an empty cell with that style (and no
+        // number format picked up from the typed value) and the anchor spills into it again.
+        let old_value = match old_value {
+            Some(Cell::SpillCell { s, .. }) => Some(Cell::EmptyCell { s }),
+            other => other,
         };
         let mut diff_list = vec![Diff::SetCellValue {
             sheet,
@@ -670,6 +684,21 @@ impl<'a> UserModel<'a> {
         column: i32,
     ) -> Result<String, String> {
         self.model.get_formatted_cell_value(sheet, row, column)
+    }
+
+    /// Returns the formatted value of a cell with the color its number
+    /// format gives it, if any
+    ///
+    /// See also:
+    /// * [Model::get_formatted_cell]
+    #[inline]
+    pub fn get_formatted_cell(
+        &self,
+        sheet: u32,
+        row: i32,
+        column: i32,
+    ) -> Result<FormattedCell, String> {
+        self.model.get_formatted_cell(sheet, row, column)
     }
 
     /// Returns the type of the cell
@@ -1165,9 +1194,11 @@ impl<'a> UserModel<'a> {
     /// See also [`Model::insert_rows`].
     pub fn insert_rows(&mut self, sheet: u32, row: i32, row_count: i32) -> Result<(), String> {
         let old_merged_cells = self.model.get_merged_cells(sheet)?.to_vec();
+        let old_auto_filter = self.model.get_auto_filter(sheet)?;
         self.model.insert_rows(sheet, row, row_count)?;
 
         let mut diff_list = self.merged_cells_snapshot_diffs(sheet, old_merged_cells)?;
+        diff_list.extend(self.auto_filter_snapshot_diffs(sheet, old_auto_filter)?);
         diff_list.push(Diff::InsertRows {
             sheet,
             row,
@@ -1197,9 +1228,11 @@ impl<'a> UserModel<'a> {
         column_count: i32,
     ) -> Result<(), String> {
         let old_merged_cells = self.model.get_merged_cells(sheet)?.to_vec();
+        let old_auto_filter = self.model.get_auto_filter(sheet)?;
         self.model.insert_columns(sheet, column, column_count)?;
 
         let mut diff_list = self.merged_cells_snapshot_diffs(sheet, old_merged_cells)?;
+        diff_list.extend(self.auto_filter_snapshot_diffs(sheet, old_auto_filter)?);
         diff_list.push(Diff::InsertColumns {
             sheet,
             column,
@@ -1262,9 +1295,11 @@ impl<'a> UserModel<'a> {
         })?;
 
         let old_merged_cells = self.model.get_merged_cells(sheet)?.to_vec();
+        let old_auto_filter = self.model.get_auto_filter(sheet)?;
         let old_formulas = self.model.delete_rows_displacing(sheet, row, row_count)?;
 
         let mut diff_list = self.merged_cells_snapshot_diffs(sheet, old_merged_cells)?;
+        diff_list.extend(self.auto_filter_snapshot_diffs(sheet, old_auto_filter)?);
         diff_list.extend(link_diffs);
         diff_list.push(Diff::DeleteRows {
             sheet,
@@ -1343,11 +1378,13 @@ impl<'a> UserModel<'a> {
         })?;
 
         let old_merged_cells = self.model.get_merged_cells(sheet)?.to_vec();
+        let old_auto_filter = self.model.get_auto_filter(sheet)?;
         let old_formulas = self
             .model
             .delete_columns_displacing(sheet, column, column_count)?;
 
         let mut diff_list = self.merged_cells_snapshot_diffs(sheet, old_merged_cells)?;
+        diff_list.extend(self.auto_filter_snapshot_diffs(sheet, old_auto_filter)?);
         diff_list.extend(link_diffs);
         diff_list.push(Diff::DeleteColumns {
             sheet,
@@ -1390,10 +1427,12 @@ impl<'a> UserModel<'a> {
         }
 
         let old_merged_cells = self.model.get_merged_cells(sheet)?.to_vec();
+        let old_auto_filter = self.model.get_auto_filter(sheet)?;
         self.model
             .move_columns_action(sheet, column, column_count, new_delta)?;
 
         let mut diff_list = self.merged_cells_snapshot_diffs(sheet, old_merged_cells)?;
+        diff_list.extend(self.auto_filter_snapshot_diffs(sheet, old_auto_filter)?);
         diff_list.push(Diff::MoveColumns {
             sheet,
             column,
@@ -1433,10 +1472,12 @@ impl<'a> UserModel<'a> {
         }
 
         let old_merged_cells = self.model.get_merged_cells(sheet)?.to_vec();
+        let old_auto_filter = self.model.get_auto_filter(sheet)?;
         self.model
             .move_rows_action(sheet, row, row_count, new_delta)?;
 
         let mut diff_list = self.merged_cells_snapshot_diffs(sheet, old_merged_cells)?;
+        diff_list.extend(self.auto_filter_snapshot_diffs(sheet, old_auto_filter)?);
         diff_list.push(Diff::MoveRows {
             sheet,
             row,
@@ -1502,38 +1543,16 @@ impl<'a> UserModel<'a> {
         }
         // If we are hiding columns we might need to adjust the selected column
         if hidden && self.view.sheet == sheet {
-            // We select the next visible column
-            let mut column = column_end + 1;
-            while self
-                .model
-                .workbook
-                .worksheet(sheet)?
-                .is_column_hidden(column)?
-            {
-                column += 1;
-                if column > LAST_COLUMN {
-                    break;
-                }
-            }
-            if column > LAST_COLUMN {
-                // We select the previous visible column
-                column = column_start - 1;
-                while self
-                    .model
-                    .workbook
-                    .worksheet(sheet)?
-                    .is_column_hidden(column)?
-                {
-                    column -= 1;
-                    if column <= 0 {
-                        // We can't find a visible column
-                        column = 1;
-                        break;
-                    }
-                }
-            }
+            // We select the next visible column, or the previous one if there are none
+            let column = self
+                .visible_column_around(sheet, column_start, column_end)?
+                .unwrap_or(1);
             self.set_selected_cell(1, column)?;
-            self.set_selected_range(1, column, LAST_ROW, column)?;
+            // This fails if the cell is merged with cells in other columns. In that
+            // case the merged cell is selected.
+            let _ = self.set_selected_range(1, column, LAST_ROW, column);
+            // The first row might be hidden
+            self.move_selection_to_visible_cell(sheet)?;
         }
         self.push_diff_list(diff_list);
         Ok(())
@@ -1562,30 +1581,20 @@ impl<'a> UserModel<'a> {
         }
         // Select the next visible row if needed
         if hidden && self.view.sheet == sheet {
-            // We select the next visible row
-            let mut row = row_end + 1;
-            while self.model.workbook.worksheet(sheet)?.is_row_hidden(row)? {
-                row += 1;
-                if row > LAST_ROW {
-                    break;
-                }
-            }
-            if row > LAST_ROW {
-                // We select the previous visible row
-                row = row_start - 1;
-                while self.model.workbook.worksheet(sheet)?.is_row_hidden(row)? {
-                    row -= 1;
-                    if row <= 0 {
-                        // We can't find a visible row
-                        row = 1;
-                        break;
-                    }
-                }
-            }
+            // We select the next visible row, or the previous one if there are none
+            let row = self
+                .visible_row_around(sheet, row_start, row_end)?
+                .unwrap_or(1);
             self.set_selected_cell(row, 1)?;
-            self.set_selected_range(row, 1, row, LAST_COLUMN)?;
+            // This fails if the cell is merged with cells in other rows. In that
+            // case the merged cell is selected.
+            let _ = self.set_selected_range(row, 1, row, LAST_COLUMN);
+            // The first column might be hidden
+            self.move_selection_to_visible_cell(sheet)?;
         }
         self.push_diff_list(diff_list);
+        // Functions like SUBTOTAL depend on the hidden rows
+        self.evaluate_if_not_paused();
         Ok(())
     }
 
@@ -2199,12 +2208,11 @@ impl<'a> UserModel<'a> {
         for r in row..row + height {
             let mut row_vals = Vec::new();
             for c in column..column + width {
-                let cell = ws.cell(r, c).map(Cow::into_owned);
-                // SpillCells are transient — restored by re-evaluation, so store as None.
-                let cell = if matches!(cell, Some(Cell::SpillCell { .. })) {
-                    None
-                } else {
-                    cell
+                // SpillCells are transient; save their style as EmptyCell so undo can
+                // restore the style index, letting evaluate() recreate the SpillCell correctly.
+                let cell = match ws.cell(r, c).map(Cow::into_owned) {
+                    Some(Cell::SpillCell { s, .. }) => Some(Cell::EmptyCell { s }),
+                    other => other,
                 };
                 row_vals.push(cell);
             }
@@ -2546,6 +2554,29 @@ impl<'a> UserModel<'a> {
                 sheet,
                 old_value: old_merged_cells.clone(),
                 new_value: old_merged_cells,
+            }])
+        } else {
+            Ok(vec![])
+        }
+    }
+
+    /// Returns a snapshot diff of the autofilter of the sheet when it differs
+    /// from `old_auto_filter`, and nothing otherwise.
+    ///
+    /// It works like [`UserModel::merged_cells_snapshot_diffs`]: structural
+    /// actions displace the autofilter on their own when they are (re)played,
+    /// the snapshot goes *before* the structural diff so that undo restores
+    /// the exact original autofilter.
+    pub(super) fn auto_filter_snapshot_diffs(
+        &self,
+        sheet: u32,
+        old_auto_filter: Option<AutoFilter>,
+    ) -> Result<Vec<Diff>, String> {
+        if self.model.get_auto_filter(sheet)? != old_auto_filter {
+            Ok(vec![Diff::SetAutoFilter {
+                sheet,
+                old_value: Box::new(old_auto_filter.clone()),
+                new_value: Box::new(old_auto_filter),
             }])
         } else {
             Ok(vec![])

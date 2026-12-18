@@ -1,5 +1,29 @@
 import { defaultThemeVariables } from "../../theme/theme";
 
+// Half brightness: enough for 4.5:1 contrast with pure blue in dark mode
+const DARK_MODE_MIN_LUMINANCE = 128;
+
+// Dark mode color for text and borders on unfilled cells, keeping the hue:
+// flip the HSL lightness, then mix with white if still too dark
+export function darkModeColor(color: string): string {
+  if (!/^#[0-9a-f]{6}$/i.test(color)) {
+    return color;
+  }
+  let rgb = [1, 3, 5].map((i) => Number.parseInt(color.slice(i, i + 2), 16));
+  // L' = 1 - L shifts every channel equally
+  const shift = 255 - Math.max(...rgb) - Math.min(...rgb);
+  rgb = rgb.map((c) => c + shift);
+  // Mixing with white by t gives luminance y + t * (255 - y)
+  const y = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+  if (y < DARK_MODE_MIN_LUMINANCE) {
+    const t = (DARK_MODE_MIN_LUMINANCE - y) / (255 - y);
+    rgb = rgb.map((c) => Math.round(c + t * (255 - c)));
+  }
+  return `#${rgb
+    .map((c) => c.toString(16).padStart(2, "0"))
+    .join("")}`.toUpperCase();
+}
+
 // Get a 10% transparency of an hex color
 export function hexToRGBA10Percent(colorHex: string): string {
   // Remove the leading hash (#) if present

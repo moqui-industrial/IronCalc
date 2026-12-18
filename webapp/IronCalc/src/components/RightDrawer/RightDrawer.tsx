@@ -8,6 +8,7 @@ import type {
 } from "@ironcalc/wasm";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { useCallback, useEffect, useState } from "react";
+import AutoFilterPanel from "./AutoFilter/AutoFilterPanel";
 import ConditionalFormatting from "./ConditionalFormatting/ConditionalFormatting";
 import NamedRanges from "./NamedRanges/NamedRanges";
 import NamedStylesPanel from "./NamedStyles/NamedStylesPanel";
@@ -33,6 +34,7 @@ export type DrawerType =
   | "namedStyles"
   | "settings"
   | "conditionalFormatting"
+  | "autoFilter"
   | "themes";
 
 interface RightDrawerProps {
@@ -44,6 +46,8 @@ interface RightDrawerProps {
   onUpdate: () => void;
   getSelectedArea: () => string;
   drawerType: DrawerType;
+  // The column of the autofilter the filter drawer should show
+  autoFilterFocus: { column: number; id: number } | null;
   // Themes props
   themes: IronCalcTheme[];
   currentTheme: IronCalcTheme;
@@ -81,6 +85,7 @@ const RightDrawer = ({
   model,
   onUpdate,
   drawerType,
+  autoFilterFocus,
   themes,
   currentTheme,
   onThemePicked,
@@ -232,6 +237,15 @@ const RightDrawer = ({
             model={model}
             onUpdate={onUpdate}
             getSelectedArea={getSelectedArea}
+          />
+        );
+      case "autoFilter":
+        return (
+          <AutoFilterPanel
+            onClose={onClose}
+            model={model}
+            onUpdate={onUpdate}
+            focus={autoFilterFocus}
           />
         );
       case "themes":

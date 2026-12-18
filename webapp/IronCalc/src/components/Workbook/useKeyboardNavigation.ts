@@ -18,7 +18,12 @@ interface Options {
   onBold: () => void;
   onItalic: () => void;
   onUnderline: () => void;
+  onInsertLink: () => void;
   onNavigationToEdge: (direction: NavigationKey) => void;
+  onExpandAreaSelectedToEdge: (
+    key: "ArrowRight" | "ArrowLeft" | "ArrowUp" | "ArrowDown",
+  ) => void;
+  onNavigateToSheetCorner: (end: boolean, extend: boolean) => void;
   onPageDown: () => void;
   onPageUp: () => void;
   onArrowDown: () => void;
@@ -50,12 +55,15 @@ interface Options {
 // * Home/End: First/last column
 // * Shift+Arrows: selection
 // * Ctrl+Arrows: navigating to edge
-// * Ctrl+Home/End: navigation to end
+// * Ctrl+Home/End: navigation to A1 / last used cell
+// * Ctrl+Shift+Arrows: select to edge
+// * Ctrl+Shift+Home/End: select to A1 / last used cell
 // * PagDown/Up scroll Down/Up
 // * Alt+ArrowDown/Up: next/previous sheet
 //   (NB: Excel uses Ctrl+PageUp/Down for this but that highjacks a browser behaviour,
 //    go to next/previous tab)
 // * Ctrl+u/i/b: style
+// * Ctrl+k: insert/edit link
 // * Ctrl+z/y: undo/redo
 // * F2: start editing
 // * Ctrl+Space: select column
@@ -67,8 +75,6 @@ interface Options {
 // # Not implemented yet:
 // * Ctrl+a: select all (continuous area around the selection, if it exists,
 //   otherwise select whole sheet)
-// * Ctrl+Shift+Arrows: select to edge
-// * Ctrl+Shift+Home/End: select to end
 // * Ctrl+Shift++: (after selecting) insert row/column (also Alt+I, R or C)
 // * Ctrl+-: (after selecting) delete row/column
 
@@ -138,6 +144,12 @@ const useKeyboardNavigation = (
             event.preventDefault();
             break;
           }
+          case "k": {
+            options.onInsertLink();
+            event.stopPropagation();
+            event.preventDefault();
+            break;
+          }
           case "a": {
             // TODO: Area selection. CTRL+A should select "continuous" area around the selection,
             // if it does exist then whole sheet is selected.
@@ -173,8 +185,13 @@ const useKeyboardNavigation = (
           }
           // No default
         }
-        if (isNavigationKey(key)) {
-          // Ctrl+Arrows, Ctrl+Home/End
+        if (key === "Home" || key === "End") {
+          // Ctrl+Home/End: A1 / last used cell
+          options.onNavigateToSheetCorner(key === "End", false);
+          event.stopPropagation();
+          event.preventDefault();
+        } else if (isNavigationKey(key)) {
+          // Ctrl+Arrows
           options.onNavigationToEdge(key);
           event.stopPropagation();
           event.preventDefault();
@@ -183,6 +200,24 @@ const useKeyboardNavigation = (
       }
       if (isCtrl && isShift && !isAlt) {
         // Ctrl+Shift+...
+        switch (key) {
+          case "ArrowRight":
+          case "ArrowLeft":
+          case "ArrowUp":
+          case "ArrowDown": {
+            options.onExpandAreaSelectedToEdge(key);
+            event.stopPropagation();
+            event.preventDefault();
+            return;
+          }
+          case "Home":
+          case "End": {
+            options.onNavigateToSheetCorner(key === "End", true);
+            event.stopPropagation();
+            event.preventDefault();
+            return;
+          }
+        }
         switch (lowerKey) {
           case "z": {
             options.onRedo();

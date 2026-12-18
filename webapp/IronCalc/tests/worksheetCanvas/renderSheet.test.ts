@@ -165,6 +165,42 @@ test("bold text, colors and borders", async () => {
   await expectScreenshot(await renderToCanvas(model), "bold-colors-borders");
 });
 
+test("number format colors", async () => {
+  const model = await newModel();
+  labelTopLeftCell(model);
+  const negativeInRed = "#,##0.00;[Red]\\-#,##0.00";
+  // B2 is negative: red. B3 is positive: the first section sets no color
+  model.setUserInput(0, 2, 2, "-42.1");
+  model.setUserInput(0, 3, 2, "42.1");
+  model.updateRangeStyle(cell(2, 2, 1, 2), "num_fmt", negativeInRed);
+  // B4 has a blue font, but the number format color wins
+  model.setUserInput(0, 4, 2, "-42.1");
+  model.updateRangeStyle(cell(4, 2), "num_fmt", negativeInRed);
+  model.updateRangeStyle(cell(4, 2), "font.color", "#0000FF");
+  // B5: a numbered color on a fill
+  model.setUserInput(0, 5, 2, "7");
+  model.updateRangeStyle(cell(5, 2), "num_fmt", "[Color10]0");
+  model.updateRangeStyle(cell(5, 2), "fill.color", "#FFF2CC");
+
+  await expectScreenshot(await renderToCanvas(model), "number-format-colors");
+});
+
+test("number format color of a merged range whose anchor is out of view", async () => {
+  const model = await newModel();
+  labelTopLeftCell(model, 4, 1);
+  // The anchor B2 is scrolled out of view: its text and color come from the
+  // engine, not from the blocks of the frame
+  model.setUserInput(0, 2, 2, "-5");
+  model.updateRangeStyle(cell(2, 2), "num_fmt", "0;[Blue]-0");
+  model.mergeCells(cell(2, 2, 2, 5));
+  model.setTopLeftVisibleCell(4, 1);
+
+  await expectScreenshot(
+    await renderToCanvas(model),
+    "number-format-color-merged-anchor-off-view",
+  );
+});
+
 test("merging cells with different fills paints only the anchor fill", async () => {
   const model = await newModel();
   labelTopLeftCell(model);
@@ -216,7 +252,7 @@ test.each([
   model.setUserInput(0, 4, 2, "Reset to default");
   model.updateRangeStyle(cell(4, 2), "font.color", "#C0392B");
   model.updateRangeStyle(cell(4, 2), "font.color", "");
-  // B6: an explicit color is kept in both themes
+  // B6: an explicit color keeps its hue; in dark mode its lightness flips
   model.setUserInput(0, 6, 2, "Red text");
   model.updateRangeStyle(cell(6, 2), "font.color", "#C0392B");
   // D2:D3: a colored border, then D5:D6 with no color, which must not
@@ -346,3 +382,70 @@ test.each([
     );
   },
 );
+
+test("autofilter header buttons", async () => {
+  const model = await newModel();
+  labelTopLeftCell(model);
+  // B2:E5 with one header of each kind: no criteria (chevron), a filter
+  // (funnel), the sort column (arrows) and both
+  const headers = ["Name", "A long header that is clipped", "Amount", "Total"];
+  headers.forEach((text, index) => {
+    model.setUserInput(0, 2, 2 + index, text);
+  });
+  // A right-aligned header: its text ends before the button
+  model.updateRangeStyle(cell(2, 4), "alignment.horizontal", "right");
+  for (let row = 3; row <= 5; row += 1) {
+    model.setUserInput(0, row, 2, `item ${row}`);
+    model.setUserInput(0, row, 4, `${row * 10}`);
+  }
+  // Sorted by "Amount"; "Total" has a filter and "A long header" too
+  model.setAutoFilter(0, {
+    range: "B2:E5",
+    sort: { column: 2, descending: false },
+    columns: [
+      { column: 1, filter: { type: "Values", values: [], blanks: true } },
+    ],
+  });
+  await expectScreenshot(await renderToCanvas(model), "auto-filter-buttons");
+
+  model.setAutoFilter(0, {
+    range: "B2:E5",
+    sort: { column: 3, descending: false },
+    columns: [
+      { column: 3, filter: { type: "Values", values: [], blanks: true } },
+    ],
+  });
+  // The header row is frozen and the sheet scrolled: the buttons stay
+  model.setFrozenRowsCount(0, 2);
+  model.setTopLeftVisibleCell(4, 3);
+  await expectScreenshot(
+    await renderToCanvas(model),
+    "auto-filter-buttons-frozen",
+  );
+});
+
+test("autofilter header buttons with merged cells", async () => {
+  const model = await newModel();
+  labelTopLeftCell(model);
+  // B2:E5 where C2:D2 is a merged header cell: it has a single button, at
+  // its end, that is the one of column C (which has a filter)
+  ["Name", "A merged header", "", "Total"].forEach((text, index) => {
+    model.setUserInput(0, 2, 2 + index, text);
+  });
+  model.mergeCells(cell(2, 3, 2, 1));
+  for (let row = 3; row <= 5; row += 1) {
+    model.setUserInput(0, row, 2, `item ${row}`);
+    model.setUserInput(0, row, 3, `${row * 10}`);
+  }
+  model.setAutoFilter(0, {
+    range: "B2:E5",
+    sort: null,
+    columns: [
+      { column: 1, filter: { type: "Values", values: [], blanks: true } },
+    ],
+  });
+  await expectScreenshot(
+    await renderToCanvas(model),
+    "auto-filter-buttons-merged",
+  );
+});

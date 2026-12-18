@@ -1,4 +1,5 @@
 use pyo3::prelude::*;
+use pyo3::types::PyDict;
 
 use xlsx::base::cf_types::CfRuleInput;
 use xlsx::base::types::{Link, Style, StyleIncludes, Theme};
@@ -54,6 +55,25 @@ impl PyUserModel {
         let language_id = leak_str(language_id);
         let model =
             import::load_from_xlsx(file_path, locale, tz, language_id).map_err(to_py_err)?;
+        Ok(PyUserModel {
+            model: UserModel::from_model(model),
+        })
+    }
+
+    /// Creates a user model from the bytes of an xlsx file.
+    /// `name` is the workbook name: it is not derived from a file name.
+    #[staticmethod]
+    #[pyo3(signature = (bytes, name="workbook", locale="en", tz="UTC", language_id="en"))]
+    pub fn from_xlsx_bytes(
+        bytes: &[u8],
+        name: &str,
+        locale: &str,
+        tz: &str,
+        language_id: &str,
+    ) -> PyResult<Self> {
+        let language_id = leak_str(language_id);
+        let model = import::load_from_xlsx_bytes(bytes, name, locale, tz, language_id)
+            .map_err(to_py_err)?;
         Ok(PyUserModel {
             model: UserModel::from_model(model),
         })
@@ -300,6 +320,27 @@ impl PyUserModel {
         self.model
             .get_formatted_cell_value(sheet, row, column)
             .map_err(to_py_err)
+    }
+
+    /// Returns the formatted value of a cell with the color its number format
+    /// gives it: a dictionary with `text` and `color` (`#RRGGBB`, or None if
+    /// the number format sets no color). The color of the number format takes
+    /// precedence over the font color of the cell.
+    pub fn get_formatted_cell<'py>(
+        &self,
+        py: Python<'py>,
+        sheet: u32,
+        row: i32,
+        column: i32,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let formatted = self
+            .model
+            .get_formatted_cell(sheet, row, column)
+            .map_err(to_py_err)?;
+        let dict = PyDict::new(py);
+        dict.set_item("text", formatted.text)?;
+        dict.set_item("color", formatted.color)?;
+        Ok(dict)
     }
 
     /// Returns the type of the content of a cell

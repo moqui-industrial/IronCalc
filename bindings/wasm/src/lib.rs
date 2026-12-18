@@ -5,6 +5,7 @@ use wasm_bindgen::{
 };
 
 use ironcalc_base::{
+    autofilters::types::AutoFilter,
     cf_types::CfRuleInput,
     colors,
     expressions::{
@@ -173,11 +174,10 @@ impl Model {
         timezone: &str,
         language_id: &str,
     ) -> Result<Model, JsError> {
-        let workbook = ironcalc::import::load_from_xlsx_bytes(bytes, name, locale, timezone)
-            .map_err(|e| to_js_error(e.to_string()))?;
         let language_id = leak_str(language_id);
         let calc_model =
-            ironcalc_base::Model::from_workbook(workbook, language_id).map_err(to_js_error)?;
+            ironcalc::import::load_from_xlsx_bytes(bytes, name, locale, timezone, language_id)
+                .map_err(|e| to_js_error(e.to_string()))?;
         Ok(Model {
             model: BaseModel::from_model(calc_model),
         })
@@ -510,7 +510,7 @@ impl Model {
     /// non-empty ones, in one call: what a renderer needs to paint the
     /// visible cells, instead of `getCellStyle` and `getFormattedCellValue`
     /// per cell. The styles are those of `getCellStyle`, listed once each and
-    /// indexed per cell. The texts are those of `getFormattedCellValue`, with
+    /// indexed per cell. The texts are those of `getFormattedCell`, with
     /// the type of `getCellType`. The fills are the cells as runs of one
     /// fill colour along each row, resolved as `resolveColor` resolves them.
     #[wasm_bindgen(js_name = "getCellsBlock", unchecked_return_type = "CellsBlock")]
@@ -631,6 +631,24 @@ impl Model {
         self.model
             .get_formatted_cell_value(sheet, row, column)
             .map_err(to_js_error)
+    }
+
+    /// The formatted value of a cell with the color its number format gives
+    /// it: `{ text, color }`, where `color` is `#RRGGBB`, or missing when the
+    /// number format sets no color.
+    /// The color of the number format takes precedence over the font color.
+    #[wasm_bindgen(js_name = "getFormattedCell", unchecked_return_type = "FormattedCell")]
+    pub fn get_formatted_cell(
+        &self,
+        sheet: u32,
+        row: i32,
+        column: i32,
+    ) -> Result<JsValue, JsError> {
+        let formatted = self
+            .model
+            .get_formatted_cell(sheet, row, column)
+            .map_err(to_js_error)?;
+        serde_wasm_bindgen::to_value(&formatted).map_err(|e| to_js_error(e.to_string()))
     }
 
     #[wasm_bindgen(js_name = "getFrozenRowsCount")]
@@ -1031,6 +1049,27 @@ impl Model {
         };
         self.model
             .on_navigate_to_edge_in_direction(direction)
+            .map_err(to_js_error)
+    }
+
+    #[wasm_bindgen(js_name = "onExpandSelectedRangeToEdge")]
+    pub fn on_expand_selected_range_to_edge(&mut self, direction: &str) -> Result<(), JsError> {
+        let direction = match direction {
+            "ArrowLeft" => NavigationDirection::Left,
+            "ArrowRight" => NavigationDirection::Right,
+            "ArrowUp" => NavigationDirection::Up,
+            "ArrowDown" => NavigationDirection::Down,
+            _ => return Err(JsError::new(&format!("Invalid direction: {direction}"))),
+        };
+        self.model
+            .on_expand_selected_range_to_edge(direction)
+            .map_err(to_js_error)
+    }
+
+    #[wasm_bindgen(js_name = "onNavigateToSheetCorner")]
+    pub fn on_navigate_to_sheet_corner(&mut self, end: bool, extend: bool) -> Result<(), JsError> {
+        self.model
+            .on_navigate_to_sheet_corner(end, extend)
             .map_err(to_js_error)
     }
 
@@ -1529,6 +1568,68 @@ impl Model {
         self.model
             .lower_conditional_formatting_priority(sheet, index)
             .map_err(|e| to_js_error(e.to_string()))
+    }
+
+    // -----------------------------------------------------------------------
+    // Autofilter
+    // -----------------------------------------------------------------------
+
+    /// Returns the autofilter of the sheet, or `undefined` if there is none
+    #[wasm_bindgen(
+        js_name = "getAutoFilter",
+        unchecked_return_type = "AutoFilter | undefined"
+    )]
+    pub fn get_auto_filter(&self, sheet: u32) -> Result<JsValue, JsError> {
+        let auto_filter = self.model.get_auto_filter(sheet).map_err(to_js_error)?;
+        serde_wasm_bindgen::to_value(&auto_filter).map_err(|e| to_js_error(e.to_string()))
+    }
+
+    /// The different values in a column of the autofilter (the first column is
+    /// 0), for a values filter
+    #[wasm_bindgen(
+        js_name = "getAutoFilterColumnValues",
+        unchecked_return_type = "FilterValue[]"
+    )]
+    pub fn get_auto_filter_column_values(
+        &self,
+        sheet: u32,
+        column: i32,
+    ) -> Result<JsValue, JsError> {
+        let values = self
+            .model
+            .get_auto_filter_column_values(sheet, column)
+            .map_err(to_js_error)?;
+        serde_wasm_bindgen::to_value(&values).map_err(|e| to_js_error(e.to_string()))
+    }
+
+    /// Sets the autofilter of the sheet, replacing the existing one, and
+    /// applies it: sorts the rows if there is a sort condition and then hides
+    /// the rows that do not satisfy the filters
+    #[wasm_bindgen(js_name = "setAutoFilter")]
+    pub fn set_auto_filter(
+        &mut self,
+        sheet: u32,
+        #[wasm_bindgen(unchecked_param_type = "AutoFilter")] auto_filter: JsValue,
+    ) -> Result<(), JsError> {
+        let auto_filter: AutoFilter =
+            serde_wasm_bindgen::from_value(auto_filter).map_err(|e| to_js_error(e.to_string()))?;
+        self.model
+            .set_auto_filter(sheet, auto_filter)
+            .map_err(to_js_error)
+    }
+
+    /// Removes the autofilter of the sheet and shows all the rows in its range
+    #[wasm_bindgen(js_name = "deleteAutoFilter")]
+    pub fn delete_auto_filter(&mut self, sheet: u32) -> Result<(), JsError> {
+        self.model.delete_auto_filter(sheet).map_err(to_js_error)
+    }
+
+    /// Applies the autofilter of the sheet again, after its cells have changed:
+    /// sorts the rows if there is a sort condition and then hides the rows that
+    /// do not satisfy the filters
+    #[wasm_bindgen(js_name = "applyAutoFilter")]
+    pub fn apply_auto_filter(&mut self, sheet: u32) -> Result<(), JsError> {
+        self.model.apply_auto_filter(sheet).map_err(to_js_error)
     }
 
     // Named styles

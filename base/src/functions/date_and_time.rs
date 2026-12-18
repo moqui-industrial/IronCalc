@@ -1253,11 +1253,13 @@ impl<'a> Model<'a> {
                 cell,
                 "Invalid weekend".to_string(),
             )),
-            CalcResult::Array(_) | CalcResult::Lambda(_) => Err(CalcResult::Error {
-                error: Error::VALUE,
-                origin: cell,
-                message: "Invalid weekend".to_string(),
-            }),
+            CalcResult::Array(_) | CalcResult::Lambda(_) | CalcResult::Union(_) => {
+                Err(CalcResult::Error {
+                    error: Error::VALUE,
+                    origin: cell,
+                    message: "Invalid weekend".to_string(),
+                })
+            }
         }
     }
 
@@ -1490,13 +1492,14 @@ impl<'a> Model<'a> {
                 message: "Invalid date".to_string(),
             },
             err @ CalcResult::Error { .. } => err,
-            CalcResult::Range { .. } | CalcResult::Array(_) | CalcResult::Lambda(_) => {
-                CalcResult::Error {
-                    error: Error::NIMPL,
-                    origin: cell,
-                    message: "Arrays not supported yet".to_string(),
-                }
-            }
+            CalcResult::Range { .. }
+            | CalcResult::Array(_)
+            | CalcResult::Lambda(_)
+            | CalcResult::Union(_) => CalcResult::Error {
+                error: Error::NIMPL,
+                origin: cell,
+                message: "Arrays not supported yet".to_string(),
+            },
             CalcResult::EmptyCell | CalcResult::EmptyArg => CalcResult::Error {
                 error: Error::VALUE,
                 origin: cell,
@@ -1925,6 +1928,12 @@ impl<'a> Model<'a> {
         let end_serial = match self.get_number_no_bools(&args[1], cell) {
             Ok(c) => c.floor() as i64,
             Err(s) => return s,
+        };
+        // Excel swaps the dates when the start date is after the end date
+        let (start_serial, end_serial) = if start_serial > end_serial {
+            (end_serial, start_serial)
+        } else {
+            (start_serial, end_serial)
         };
         let basis = if args.len() == 3 {
             match self.get_number_no_bools(&args[2], cell) {

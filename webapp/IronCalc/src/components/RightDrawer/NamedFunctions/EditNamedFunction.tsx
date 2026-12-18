@@ -6,7 +6,7 @@ import type {
   NamedFunctionParameterInput,
 } from "@ironcalc/wasm";
 import { Check, EyeOff, Info, Minus, Plus, SquareFunction } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { type ReactNode, useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../../Button/Button";
 import { IconButton } from "../../Button/IconButton";
@@ -20,6 +20,7 @@ import { firstFreeName } from "./firstFreeName";
 // Excel allows at most 255 characters in a defined name comment; the engine
 // applies the same limit to descriptions
 export const MAX_DESCRIPTION_LENGTH = 255;
+const MAX_NAME_LENGTH = 255;
 
 const DEFAULT_NAME = "NEW_FUNCTION";
 
@@ -29,9 +30,12 @@ interface ParameterRow {
   description: string;
   /** Whether the user marked this argument as optional */
   optional: boolean;
+  /** Hides the empty name error until blur */
+  isNew?: boolean;
 }
 
 interface EditNamedFunctionProps {
+  kindToggle: ReactNode;
   model: Model;
   /** The function being edited, null when creating a new one */
   editing: NamedFunction | null;
@@ -55,6 +59,7 @@ const EditNamedFunction = ({
   editing,
   initial,
   showAdvanced,
+  kindToggle,
   onSave,
   onCancel,
 }: EditNamedFunctionProps) => {
@@ -154,7 +159,13 @@ const EditNamedFunction = ({
   const addParameter = () => {
     setParameters([
       ...parameters,
-      { key: nextKey, name: "", description: "", optional: false },
+      {
+        key: nextKey,
+        name: "",
+        description: "",
+        optional: false,
+        isNew: true,
+      },
     ]);
     setNextKey(nextKey + 1);
   };
@@ -175,9 +186,9 @@ const EditNamedFunction = ({
   const formulaErrors = [...check.formula, ...(saveError ? [saveError] : [])];
   const formulaHelper =
     formulaErrors.length > 0
-      ? formulaErrors.join(" ")
+      ? formulaErrors.join("\n")
       : check.warnings.length > 0
-        ? check.warnings.join(" ")
+        ? check.warnings.join("\n")
         : undefined;
   const isSelected = (value: string) => scopeName === value;
 
@@ -199,6 +210,7 @@ const EditNamedFunction = ({
             {name || t("named_functions.new_named_function")}
           </span>
         </div>
+        {kindToggle}
         <div className="ic-edit-range-styled-box">
           <Input
             id={nameId}
@@ -207,6 +219,7 @@ const EditNamedFunction = ({
             label={t("named_functions.function_name")}
             placeholder={t("named_functions.enter_function_name")}
             value={name}
+            maxLength={MAX_NAME_LENGTH}
             error={!!check.name}
             helperText={check.name ?? undefined}
             // Names are upper-cased as typed, but for the `_xludf.` prefix of
@@ -293,6 +306,7 @@ const EditNamedFunction = ({
             <Tooltip title={t("named_functions.add_argument")}>
               <IconButton
                 icon={<Plus />}
+                size="md"
                 onClick={addParameter}
                 aria-label={t("named_functions.add_argument")}
               />
@@ -302,20 +316,14 @@ const EditNamedFunction = ({
             <div className="ic-named-functions-arguments-columns">
               <span>{t("named_functions.argument_name")}</span>
               <span>{t("named_functions.argument_description")}</span>
-              <span>{t("named_functions.argument_optional")}</span>
             </div>
           ) : null}
           {parameters.map((parameter, index) => {
-            const error = check.parameters[index] ?? null;
+            const error =
+              parameter.isNew && !parameter.name
+                ? null
+                : (check.parameters[index] ?? null);
             const forcedOptional = isForcedOptional(index);
-            const optionalCheckbox = (
-              <Checkbox
-                checked={parameter.optional || forcedOptional}
-                disabled={forcedOptional}
-                aria-label={t("named_functions.argument_optional")}
-                onChange={(optional) => updateParameter(index, { optional })}
-              />
-            );
             return (
               <div
                 key={parameter.key}
@@ -323,7 +331,8 @@ const EditNamedFunction = ({
               >
                 <Input
                   type="text"
-                  size="sm"
+                  autoFocus={parameter.isNew}
+                  onBlur={() => updateParameter(index, { isNew: false })}
                   aria-label={t("named_functions.argument_name")}
                   placeholder={t("named_functions.argument_name_placeholder")}
                   value={parameter.name}
@@ -336,7 +345,6 @@ const EditNamedFunction = ({
                 />
                 <Input
                   type="text"
-                  size="sm"
                   aria-label={t("named_functions.argument_description")}
                   placeholder={t(
                     "named_functions.argument_description_placeholder",
@@ -348,20 +356,27 @@ const EditNamedFunction = ({
                   }
                   onKeyDown={handleKeyDown}
                 />
-                <div className="ic-named-functions-argument-optional">
-                  {forcedOptional ? (
-                    <Tooltip
-                      title={t("named_functions.argument_optional_forced")}
-                    >
-                      {optionalCheckbox}
-                    </Tooltip>
-                  ) : (
-                    optionalCheckbox
-                  )}
-                </div>
+                <Tooltip
+                  title={
+                    forcedOptional
+                      ? t("named_functions.argument_optional_forced")
+                      : t("named_functions.argument_optional")
+                  }
+                >
+                  <Checkbox
+                    className="ic-named-functions-argument-optional"
+                    checked={parameter.optional || forcedOptional}
+                    disabled={forcedOptional}
+                    onChange={(optional) =>
+                      updateParameter(index, { optional })
+                    }
+                    aria-label={t("named_functions.argument_optional")}
+                  />
+                </Tooltip>
                 <Tooltip title={t("named_functions.remove_argument")}>
                   <IconButton
                     icon={<Minus />}
+                    size="md"
                     onClick={() => removeParameter(index)}
                     aria-label={t("named_functions.remove_argument")}
                   />
@@ -404,17 +419,16 @@ const EditNamedFunction = ({
           </div>
         ) : null}
       </div>
+      {usageCount !== null ? (
+        <div className="ic-named-functions-usage">
+          <Info />
+          {t("named_functions.used_in_cells", { count: usageCount })}
+        </div>
+      ) : null}
       <div className="ic-edit-range-footer">
-        {usageCount !== null ? (
-          <span className="ic-named-functions-usage">
-            <Info />
-            {t("named_functions.used_in_cells", { count: usageCount })}
-          </span>
-        ) : (
-          <Button variant="secondary" onClick={onCancel}>
-            {t("named_functions.cancel")}
-          </Button>
-        )}
+        <Button variant="secondary" onClick={onCancel}>
+          {t("named_functions.cancel")}
+        </Button>
         <Button startIcon={<Check />} disabled={!isValid} onClick={handleSave}>
           {t("named_functions.apply")}
         </Button>

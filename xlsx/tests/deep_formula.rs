@@ -24,8 +24,7 @@ fn a_file_with_a_formula_that_is_too_deep_opens() {
         let writer = save_xlsx_to_writer(model, writer).unwrap();
         writer.into_inner().unwrap().into_inner()
     };
-    let workbook = load_from_xlsx_bytes(&save(&model), "deep", "en", "UTC").unwrap();
-    let mut loaded = Model::from_workbook(workbook, "en").unwrap();
+    let mut loaded = load_from_xlsx_bytes(&save(&model), "deep", "en", "UTC", "en").unwrap();
     loaded.evaluate();
     let shown = |model: &Model, row| model.get_formatted_cell_value(0, row, 1).unwrap();
     assert_eq!(shown(&loaded, 1), "#ERROR!");
