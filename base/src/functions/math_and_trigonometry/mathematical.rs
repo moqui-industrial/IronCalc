@@ -304,10 +304,13 @@ impl<'a> Model<'a> {
 
             // SUM takes a union of references, `SUM((A1:A3,C1:C3))`
             match self.evaluate_node_or_union(arg, cell) {
-                CalcResult::Range { left, right } => match self.sum_of_range(left, right, cell) {
-                    Ok(value) => result += value,
-                    Err(error) => return error,
-                },
+                CalcResult::Range { left, right } => {
+                    if let Err(error) = self.for_each_number_in_range(left, right, cell, |value| {
+                        result += value;
+                    }) {
+                        return error;
+                    }
+                }
                 // each area is added, a cell that is in two of them twice
                 CalcResult::Union(areas) => {
                     for area in areas {
