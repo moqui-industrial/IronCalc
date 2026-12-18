@@ -437,7 +437,32 @@ pub(crate) struct Evaluation {
     pub(crate) refused: Option<(Error, String)>,
     /// How deep the lambdas of the formula that runs have called one another.
     pub(crate) lambda_depth: usize,
+    /// How long an evaluation may take (`Model::set_evaluation_time_limit`):
+    /// past it, what is not done is an error, "not calculated in time".
+    time_limit: Option<std::time::Duration>,
+    /// When the evaluation that runs now ends, by `time_limit`.
+    deadline: Option<std::time::Instant>,
+    /// The evaluations running now, one inside another: the outermost keeps
+    /// the clock.
+    clock_users: usize,
+    /// The nodes evaluated and the cells and rows read since the clock was
+    /// last looked at.
+    work: u32,
+    /// Set when the evaluation that runs now is past its deadline.
+    pub(crate) ran_out: bool,
+    /// The formulas that hold the error of an evaluation out of time. An
+    /// evaluation of the changes runs one of them again only when its formula
+    /// or what it read is written, and a volatile one is not run again for
+    /// being volatile. A full evaluation runs them all again.
+    pub(crate) late: HashSet<CellKey, KeyBuild>,
 }
+
+/// The nodes evaluated and the cells and rows read between two looks at the
+/// clock: an evaluation with no time limit never looks.
+const WORK_PER_LOOK: u32 = 1024;
+
+/// What a formula holds that its evaluation had no time for.
+pub(crate) const NOT_IN_TIME: &str = "Not calculated in time";
 
 /// How deep the recursion may go when nobody has said otherwise, in formulas
 /// and in bytes of stack. Measured on a chain of `=A2+1`: a formula takes about
@@ -484,11 +509,53 @@ impl Default for Evaluation {
             unwinding: false,
             refused: None,
             lambda_depth: 0,
+            time_limit: None,
+            deadline: None,
+            clock_users: 0,
+            work: 0,
+            ran_out: false,
+            late: HashSet::default(),
         }
     }
 }
 
 impl Evaluation {
+    /// Starts the clock of an evaluation, unless one it runs in has.
+    fn start_clock(&mut self) {
+        if self.clock_users == 0 {
+            self.ran_out = false;
+            self.work = 0;
+            self.deadline = self
+                .time_limit
+                .and_then(|limit| std::time::Instant::now().checked_add(limit));
+        }
+        self.clock_users += 1;
+    }
+
+    fn stop_clock(&mut self) {
+        self.clock_users = self.clock_users.saturating_sub(1);
+        if self.clock_users == 0 {
+            self.deadline = None;
+        }
+    }
+
+    /// Whether the evaluation that runs is past its deadline, one more node,
+    /// cell or row counted. The clock is looked at now and then.
+    #[inline]
+    pub(crate) fn out_of_time(&mut self) -> bool {
+        let Some(deadline) = self.deadline else {
+            return false;
+        };
+        if !self.ran_out {
+            self.work += 1;
+            if self.work >= WORK_PER_LOOK {
+                self.work = 0;
+                self.ran_out = std::time::Instant::now() >= deadline;
+            }
+        }
+        self.ran_out
+    }
+
     /// See `Model::record_seen`. Here so that a read can be put on record
     /// while the sheet it was made in is still borrowed.
     pub(crate) fn record_seen(&mut self, position: CellReferenceIndex, seen: Seen) {
@@ -529,6 +596,40 @@ impl<'a> Model<'a> {
     /// `#CIRC!` and keeps no spill cells: its stale cells are dropped when it
     /// is marked, so there is nothing of it to read or to contradict.
     pub fn evaluate(&mut self) {
+        self.evaluation.start_clock();
+        // A full evaluation runs every formula: those late before too
+        self.evaluation.late.clear();
+        self.evaluate_passes();
+        self.evaluation.stop_clock();
+    }
+
+    /// How long an evaluation may take, `None` for as long as it needs. Past
+    /// it, every formula not done yet holds `#CALC!`, "not calculated in
+    /// time": the one that runs when the time is up, those that read it and
+    /// those not run yet. The others keep the values they came to. The clock
+    /// is looked at every so many nodes, cells and rows, so a function at work
+    /// on an array of its own does not stop before it is done with it.
+    ///
+    /// An evaluation of the changes runs such a formula again only when its
+    /// formula or what it read is written ([`Model::late_cells`]).
+    pub fn set_evaluation_time_limit(&mut self, limit: Option<std::time::Duration>) {
+        self.evaluation.time_limit = limit;
+    }
+
+    /// The formulas that hold `#CALC!` because an evaluation ran out of time,
+    /// in order.
+    pub fn late_cells(&self) -> Vec<CellReferenceIndex> {
+        let mut late: Vec<CellReferenceIndex> = self
+            .evaluation
+            .late
+            .iter()
+            .map(|key| reference_of(*key))
+            .collect();
+        late.sort_unstable_by_key(|cell| (cell.sheet, cell.row, cell.column));
+        late
+    }
+
+    fn evaluate_passes(&mut self) {
         self.evaluation.formulas_run = 0;
         let Survey {
             formulas,
@@ -594,6 +695,13 @@ impl<'a> Model<'a> {
     /// and when more than half of the formulas would run (and more than
     /// `FEW_FORMULAS`), since a full evaluation then costs less.
     pub fn evaluate_changes(&mut self) -> EvaluationChanges {
+        self.evaluation.start_clock();
+        let changes = self.evaluate_changes_now();
+        self.evaluation.stop_clock();
+        changes
+    }
+
+    fn evaluate_changes_now(&mut self) -> EvaluationChanges {
         self.evaluation.formulas_run = 0;
         let changes = self.take_changes();
         if !self.dependencies.ready || changes.iter().any(Changes::anything) {
@@ -631,6 +739,10 @@ impl<'a> Model<'a> {
             queue.push(*area);
         }
         for formula in self.dependencies.volatile.iter() {
+            // One that ran out of time runs again when what it read changes
+            if self.evaluation.late.contains(formula) {
+                continue;
+            }
             if dirty.insert(*formula) {
                 queue.push(Rect::cell(*formula));
             }
@@ -1126,6 +1238,11 @@ impl<'a> Model<'a> {
                 None => Found::Constant(self.get_cell_value(cell, cell_reference)),
             },
         };
+        // Past the deadline what is read is the error, which the formula that
+        // reads it then holds; a formula is stored as late (`run_top`)
+        if !matches!(found, Found::Formula(_)) && self.evaluation.out_of_time() {
+            return not_in_time(cell_reference);
+        }
         match found {
             Found::Nothing => {
                 self.record_seen(cell_reference, Seen::Empty);
@@ -1309,10 +1426,21 @@ impl<'a> Model<'a> {
         self.evaluation.formulas_run += 1;
         let result = if self.evaluation.circular.contains(&key) {
             circular_reference(cell_reference)
+        } else if self.evaluation.ran_out {
+            // No time for it: not run
+            not_in_time(cell_reference)
         } else {
             self.compute_formula(cell_reference, cell.f)
         };
         self.evaluation.depth -= 1;
+        // One that was running when the time was up did not finish
+        let result = if self.evaluation.ran_out && !self.evaluation.circular.contains(&key) {
+            self.evaluation.late.insert(key);
+            not_in_time(cell_reference)
+        } else {
+            self.evaluation.late.remove(&key);
+            result
+        };
         if self.evaluation.unwinding {
             return CalcResult::EmptyCell;
         }
@@ -1558,6 +1686,11 @@ pub struct EvaluationChanges {
     pub areas: Vec<Area>,
     /// How many formulas ran.
     pub formulas_run: usize,
+}
+
+/// The value of a formula that its evaluation had no time for.
+pub(crate) fn not_in_time(cell_reference: CellReferenceIndex) -> CalcResult {
+    CalcResult::new_error(Error::CALC, cell_reference, NOT_IN_TIME.to_string())
 }
 
 fn circular_reference(cell_reference: CellReferenceIndex) -> CalcResult {

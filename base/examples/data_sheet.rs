@@ -18,6 +18,10 @@
 //! one of the formulas, that formula is evaluated `times` times (20) and
 //! nothing else is, which is what a profiler wants.
 //!
+//! With `LIMIT_MS` set in the environment every evaluation has that time
+//! limit (`Model::set_evaluation_time_limit`), which shows what looking at the
+//! clock costs.
+//!
 //! With `RELOAD` set in the environment the workbook is saved as bytes and
 //! read back before anything is evaluated, as a stored workbook is opened.
 
@@ -305,6 +309,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::var("RELOAD").is_ok() {
         model = Model::from_bytes(&model.to_bytes(), "en")?;
     }
+    let limit = std::env::var("LIMIT_MS")
+        .ok()
+        .and_then(|ms| ms.parse().ok())
+        .map(std::time::Duration::from_millis);
+    model.set_evaluation_time_limit(limit);
     let all = formulas();
 
     if let Some(name) = only {
@@ -371,6 +380,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // A chain of formulas, each reading the one above
     let chain = rows;
     let mut model = Model::new_empty("chain", "en", "UTC", "en")?;
+    model.set_evaluation_time_limit(limit);
     model.set_user_input(0, 1, 1, "1".to_string())?;
     for row in 2..=chain {
         model.set_user_input(0, row, 1, format!("=A{}+1", row - 1))?;

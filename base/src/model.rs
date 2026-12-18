@@ -1043,6 +1043,9 @@ impl<'a> Model<'a> {
         cell: CellReferenceIndex,
     ) -> CalcResult {
         use Node::*;
+        if self.evaluation.out_of_time() {
+            return crate::evaluation::not_in_time(cell);
+        }
         match room() {
             Room::Enough => {}
             Room::Low => return with_room(|| self.evaluate_node_or_union(node, cell)),
@@ -2147,6 +2150,10 @@ impl<'a> Model<'a> {
         last_column: i32,
         visit: &mut impl FnMut(RangeValue<'_>) -> bool,
     ) -> bool {
+        // A long range is put down when the time is up
+        if self.evaluation.out_of_time() {
+            return false;
+        }
         if self.evaluation.restart.is_none() && !self.evaluation.unwinding {
             let sheet_data = &self.workbook.worksheets[sheet as usize].sheet_data;
             if first_column == last_column {

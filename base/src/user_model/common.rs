@@ -12,7 +12,7 @@ use crate::{
     constants::{LAST_COLUMN, LAST_ROW},
     expressions::{
         parser::CompletionContext,
-        types::Area,
+        types::{Area, CellReferenceIndex},
         utils::{is_valid_column_number, is_valid_row},
     },
     model::{
@@ -479,6 +479,17 @@ impl<'a> UserModel<'a> {
     /// * [UserModel::pause_evaluation]
     pub fn evaluate(&mut self) {
         self.last_changes = self.model.evaluate_changes();
+    }
+
+    /// How long an evaluation may take ([`Model::set_evaluation_time_limit`]).
+    pub fn set_evaluation_time_limit(&mut self, limit: Option<std::time::Duration>) {
+        self.model.set_evaluation_time_limit(limit);
+    }
+
+    /// The formulas that hold `#CALC!` because an evaluation ran out of time
+    /// ([`Model::late_cells`]).
+    pub fn late_cells(&self) -> Vec<CellReferenceIndex> {
+        self.model.late_cells()
     }
 
     /// What the last evaluation changed: the cells written since the one
