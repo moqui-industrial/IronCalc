@@ -45,10 +45,12 @@ use std::sync::Arc;
 use crate::calc_result::CalcResult;
 use crate::constants::{LAST_COLUMN, LAST_ROW};
 use crate::dependencies::Rect;
+use crate::expressions::parser::Node;
 use crate::expressions::token::Error;
 use crate::expressions::types::Area;
 use crate::expressions::types::CellReferenceIndex;
 use crate::model::Model;
+use crate::names::ParsedDefinedName;
 use crate::sheet_data::Changes;
 use crate::stack::{address, used_apart, APART};
 use crate::types::{ArrayKind, Cell, Worksheet};
@@ -532,6 +534,13 @@ impl Evaluation {
         self.clock_users += 1;
     }
 
+    /// Ends the clock of the evaluation that runs: what reads the cells now, as the conditional formats do, is not
+    /// late. What ran out of time stays late.
+    fn stop_the_clock(&mut self) {
+        self.deadline = None;
+        self.ran_out = false;
+    }
+
     fn stop_clock(&mut self) {
         self.clock_users = self.clock_users.saturating_sub(1);
         if self.clock_users == 0 {
@@ -664,6 +673,8 @@ impl<'a> Model<'a> {
         }
         self.evaluation.restarts_in_last_evaluation = log.restarts;
         self.dependencies.index_all();
+        // the rules are read with the values as they came: the clock is no longer theirs
+        self.evaluation.stop_the_clock();
         self.evaluate_conditional_formatting();
         // What the evaluation wrote is not news to the next one
         self.take_changes();
@@ -733,6 +744,8 @@ impl<'a> Model<'a> {
             for formula in self.dependencies.formulas_within(area) {
                 self.dependencies.forget(formula);
             }
+            // a late one written over is no longer late; one written again runs below
+            self.evaluation.late.retain(|late| !area.contains(*late));
             for formula in self.formulas_in(area) {
                 dirty.insert(formula);
             }
@@ -910,6 +923,8 @@ impl<'a> Model<'a> {
         for formula in &ran {
             self.dependencies.index(*formula);
         }
+        // the rules are read with the values as they came: the clock is no longer theirs
+        self.evaluation.stop_the_clock();
         self.evaluate_conditional_formatting();
         self.take_changes();
 
@@ -1331,7 +1346,14 @@ impl<'a> Model<'a> {
                 self.mark_cycle(cell_reference);
                 return circular_reference(cell_reference);
             }
-            Some(CellState::Evaluated) => return self.stored_value(cell_reference),
+            Some(CellState::Evaluated) => {
+                // A late formula's error, kept from an evaluation that ran out of time: whatever reads it is late,
+                // not what IFERROR or COUNT would make of the error
+                if self.evaluation.depth > 0 && self.evaluation.late.contains(&key) {
+                    self.evaluation.refused = Some((Error::CALC, NOT_IN_TIME.to_string()));
+                }
+                return self.stored_value(cell_reference);
+            }
             None => {}
         }
         self.evaluation.cells.insert(key, CellState::Evaluating);
@@ -1433,17 +1455,28 @@ impl<'a> Model<'a> {
             self.compute_formula(cell_reference, cell.f)
         };
         self.evaluation.depth -= 1;
-        // One that was running when the time was up did not finish
-        let result = if self.evaluation.ran_out && !self.evaluation.circular.contains(&key) {
+        if self.evaluation.unwinding {
+            return CalcResult::EmptyCell;
+        }
+        // One that was running when the time was up did not finish, and one that came to a late formula's error (it
+        // read one, or a formula that did) is late too: what it would come to is not known
+        let late = !self.evaluation.circular.contains(&key)
+            && (self.evaluation.ran_out || is_not_in_time(&result));
+        let result = if late {
             self.evaluation.late.insert(key);
+            // What it reads, all of it, whether it got to read it or not: a change of any reruns it
+            let node =
+                Arc::clone(&self.parsed_formulas[cell_reference.sheet as usize][cell.f as usize].0);
+            let mut reads = Vec::new();
+            self.static_reads(&node, cell_reference, &mut reads, 0);
+            for read in reads {
+                self.dependencies.record(key, read);
+            }
             not_in_time(cell_reference)
         } else {
             self.evaluation.late.remove(&key);
             result
         };
-        if self.evaluation.unwinding {
-            return CalcResult::EmptyCell;
-        }
         // The cell may have been found on a cycle while it ran.
         let result = if self.evaluation.circular.contains(&key) {
             circular_reference(cell_reference)
@@ -1688,6 +1721,11 @@ pub struct EvaluationChanges {
     pub formulas_run: usize,
 }
 
+/// Whether a value is the error of a formula that its evaluation had no time for.
+fn is_not_in_time(result: &CalcResult) -> bool {
+    matches!(result, CalcResult::Error { error: Error::CALC, message, .. } if message == NOT_IN_TIME)
+}
+
 /// The value of a formula that its evaluation had no time for.
 pub(crate) fn not_in_time(cell_reference: CellReferenceIndex) -> CalcResult {
     CalcResult::new_error(Error::CALC, cell_reference, NOT_IN_TIME.to_string())
@@ -1699,4 +1737,165 @@ fn circular_reference(cell_reference: CellReferenceIndex) -> CalcResult {
         cell_reference,
         "Circular reference detected".to_string(),
     )
+}
+
+impl Model<'_> {
+    /// What a formula at `cell` may read, from its text alone: its references and ranges, those its defined names stand
+    /// for, and every sheet whole for what cannot be told before it runs (INDIRECT and OFFSET, a table, a named function,
+    /// a lambda called by name). A late formula is put on record as reading them, so a change of any reruns it.
+    fn static_reads(
+        &mut self,
+        node: &Node,
+        cell: CellReferenceIndex,
+        reads: &mut Vec<Rect>,
+        names: usize,
+    ) {
+        if crate::stack::is_low() {
+            return crate::stack::with_room(|| self.static_reads(node, cell, reads, names));
+        }
+        let position =
+            |value: i32, absolute: bool, base: i32| if absolute { value } else { value + base };
+        match node {
+            Node::ReferenceKind {
+                sheet_index,
+                absolute_row,
+                absolute_column,
+                row,
+                column,
+                ..
+            } => {
+                let row = position(*row, *absolute_row, cell.row);
+                let column = position(*column, *absolute_column, cell.column);
+                reads.push(Rect {
+                    sheet: *sheet_index,
+                    row1: row,
+                    column1: column,
+                    row2: row,
+                    column2: column,
+                });
+            }
+            Node::RangeKind {
+                sheet_index,
+                absolute_row1,
+                absolute_column1,
+                row1,
+                column1,
+                absolute_row2,
+                absolute_column2,
+                row2,
+                column2,
+                ..
+            } => {
+                let (r1, r2) = (
+                    position(*row1, *absolute_row1, cell.row),
+                    position(*row2, *absolute_row2, cell.row),
+                );
+                let (c1, c2) = (
+                    position(*column1, *absolute_column1, cell.column),
+                    position(*column2, *absolute_column2, cell.column),
+                );
+                reads.push(Rect {
+                    sheet: *sheet_index,
+                    row1: r1.min(r2),
+                    column1: c1.min(c2),
+                    row2: r1.max(r2),
+                    column2: c1.max(c2),
+                });
+            }
+            Node::DefinedNameKind { name, scope, .. } => {
+                match self.get_parsed_defined_name(name, *scope).ok().flatten() {
+                    Some(ParsedDefinedName::CellReference(reference)) => {
+                        reads.push(Rect::cell(key(reference)))
+                    }
+                    Some(ParsedDefinedName::RangeReference(range)) => reads.push(Rect {
+                        sheet: range.left.sheet,
+                        row1: range.left.row.min(range.right.row),
+                        column1: range.left.column.min(range.right.column),
+                        row2: range.left.row.max(range.right.row),
+                        column2: range.left.column.max(range.right.column),
+                    }),
+                    // a name that names others, as far as that goes
+                    Some(ParsedDefinedName::Formula(formula)) if names < 16 => {
+                        self.static_reads(&formula, cell, reads, names + 1)
+                    }
+                    Some(ParsedDefinedName::Formula(_)) => self.every_sheet(reads),
+                    Some(ParsedDefinedName::InvalidDefinedNameFormula) | None => {}
+                }
+            }
+            Node::FunctionKind { kind, args } => {
+                if kind.returns_reference() {
+                    self.every_sheet(reads);
+                }
+                for arg in args {
+                    self.static_reads(arg, cell, reads, names);
+                }
+            }
+            Node::NamedFunctionKind { args, .. } => {
+                self.every_sheet(reads);
+                for arg in args {
+                    self.static_reads(arg, cell, reads, names);
+                }
+            }
+            Node::TableNameKind(_) | Node::NamedVariableKind { id: None, .. } => {
+                self.every_sheet(reads)
+            }
+            Node::LambdaDefKind { body, .. } => self.static_reads(body, cell, reads, names),
+            Node::LambdaCallKind { lambda, args } => {
+                self.static_reads(lambda, cell, reads, names);
+                for arg in args {
+                    self.static_reads(arg, cell, reads, names);
+                }
+            }
+            Node::OpUnionKind(areas) => {
+                for area in areas {
+                    self.static_reads(area, cell, reads, names);
+                }
+            }
+            Node::OpRangeKind { left, right }
+            | Node::OpIntersectKind { left, right }
+            | Node::OpConcatenateKind { left, right }
+            | Node::OpSumKind { left, right, .. }
+            | Node::OpProductKind { left, right, .. }
+            | Node::OpPowerKind { left, right }
+            | Node::CompareKind { left, right, .. } => {
+                // `A1:INDEX(...)`: the ends of a range made of references read what is between them
+                if matches!(node, Node::OpRangeKind { .. }) {
+                    self.every_sheet(reads);
+                }
+                self.static_reads(left, cell, reads, names);
+                self.static_reads(right, cell, reads, names);
+            }
+            Node::ImplicitIntersection { child, .. } | Node::SpillRangeOperator { child } => {
+                // a spill reads the area its anchor comes to, not known before it runs
+                if matches!(node, Node::SpillRangeOperator { .. }) {
+                    self.every_sheet(reads);
+                }
+                self.static_reads(child, cell, reads, names)
+            }
+            Node::UnaryKind { right, .. } => self.static_reads(right, cell, reads, names),
+            Node::BooleanKind(_)
+            | Node::NumberKind(_)
+            | Node::StringKind(_)
+            | Node::WrongReferenceKind { .. }
+            | Node::WrongRangeKind { .. }
+            | Node::ArrayKind(_)
+            | Node::NamedVariableKind { .. }
+            | Node::ErrorKind(_)
+            | Node::ParseErrorKind(_)
+            | Node::EmptyArgKind => {}
+        }
+    }
+
+    /// Every cell of every sheet, as read.
+    fn every_sheet(&self, reads: &mut Vec<Rect>) {
+        for sheet in 0..self.workbook.worksheets.len() {
+            reads.push(Rect {
+                sheet: u32::try_from(sheet).unwrap_or(u32::MAX),
+                row1: 1,
+                column1: 1,
+                row2: LAST_ROW,
+                column2: LAST_COLUMN,
+            });
+        }
+    }
 }

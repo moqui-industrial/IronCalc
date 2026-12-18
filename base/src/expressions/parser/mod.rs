@@ -1160,10 +1160,12 @@ impl<'a> Parser<'a> {
             return Ok(first);
         }
         let mut areas = Vec::new();
+        let mut height = self.height;
         push_area(&mut areas, first);
         while self.lexer.peek_token() == separator {
             self.lexer.advance_token();
             let p = self.parse_expr()?;
+            self.grow(&mut height)?;
             push_area(&mut areas, p);
         }
         Ok(Node::OpUnionKind(areas))

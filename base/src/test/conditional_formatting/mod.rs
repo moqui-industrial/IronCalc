@@ -65,7 +65,7 @@ fn cell_is_gt(threshold: &str) -> CfRuleInput {
     }
 }
 
-fn red_fill() -> Dxf {
+pub(crate) fn red_fill() -> Dxf {
     Dxf {
         fill: Some(Fill {
             color: Color::Rgb("#FF0000".to_string()),

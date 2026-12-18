@@ -2,24 +2,31 @@
 
 //! An evaluation with a time limit: what is done in time keeps its value, what
 //! is not is `#CALC!`, "not calculated in time", and an evaluation of the
-//! changes runs it again only when its formula or what it read is written.
+//! changes runs it again when its formula or what it reads is written.
 
 use std::time::Duration;
 
+use crate::cf_types::CfRuleInput;
 use crate::test::util::new_empty_model;
+use crate::types::Color;
 use crate::Model;
 
-/// A formula in B1 done at once, a long SUM in B2 and a formula after it in
-/// B3 that reads B1. The clock is looked at every 1,024 nodes, cells and rows,
-/// so with no time at all B1 is done before the first look, B2 is not.
+/// A formula in B1 done at once, a long SUM in B2, a formula after it in B3
+/// that reads B1, and in D what reads them. The clock is looked at every
+/// 1,024 nodes and cells, and every 64 rows of a range, so with no time at all
+/// B1 is done before the first look, B2 is not.
 fn model<'a>() -> Model<'a> {
     let mut model = new_empty_model();
-    for row in 1..=5000 {
+    for row in 1..=100_000 {
         model._set(&format!("E{row}"), "1");
     }
     model._set("B1", "=1+1");
-    model._set("B2", "=SUM(E1:E5000)");
+    model._set("B2", "=SUM(E1:E100000)");
     model._set("B3", "=B1*3");
+    model._set("D10", "=B2+1");
+    model._set("D11", "=NOW()>0");
+    model._set("D12", "=IFERROR(B3,0)+Z5");
+    model._set("D13", "=COUNT(B3)");
     model
 }
 
@@ -31,15 +38,23 @@ fn late(model: &Model) -> Vec<String> {
         .collect()
 }
 
-#[test]
-fn what_is_not_done_in_time_is_an_error_and_the_rest_keeps_its_value() {
+/// Evaluated with no time at all, then the limit taken off.
+fn cut<'a>() -> Model<'a> {
     let mut model = model();
     model.set_evaluation_time_limit(Some(Duration::ZERO));
     model.evaluate();
+    model.set_evaluation_time_limit(None);
+    model
+}
+
+#[test]
+fn what_is_not_done_in_time_is_an_error_and_the_rest_keeps_its_value() {
+    let model = cut();
     assert_eq!(model._get_text("B1"), "2");
-    assert_eq!(model._get_text("B2"), "#CALC!");
-    assert_eq!(model._get_text("B3"), "#CALC!");
-    assert_eq!(late(&model), ["B2", "B3"]);
+    for cell in ["B2", "B3", "D10", "D11", "D12", "D13"] {
+        assert_eq!(model._get_text(cell), "#CALC!", "{cell}");
+    }
+    assert_eq!(late(&model), ["B2", "B3", "D10", "D11", "D12", "D13"]);
     let cell = model
         .workbook
         .worksheet(0)
@@ -51,36 +66,73 @@ fn what_is_not_done_in_time_is_an_error_and_the_rest_keeps_its_value() {
         format!("{cell:?}").contains(crate::evaluation::NOT_IN_TIME),
         "{cell:?}"
     );
+}
 
-    // With time again, a change elsewhere runs none of them
-    model.set_evaluation_time_limit(None);
+#[test]
+fn a_late_formula_runs_again_when_what_it_reads_changes_and_not_otherwise() {
+    let mut model = cut();
+    // a change of nothing they read runs none of them, the volatile one included
     model._set("Z1", "5");
     model.evaluate_changes();
-    assert_eq!(model._get_text("B2"), "#CALC!");
-    assert_eq!(late(&model), ["B2", "B3"]);
-    // what B2 read is written: it runs again; B3 read nothing yet
+    assert_eq!(late(&model), ["B2", "B3", "D10", "D11", "D12", "D13"]);
+    // B3 reads B1, which it never got to read
+    model._set("B1", "=1+2");
+    model.evaluate_changes();
+    assert_eq!(model._get_text("B3"), "9");
+    // B2 reads E1, and D10 reads B2, which it never got to read either
     model._set("E1", "2");
     model.evaluate_changes();
-    assert_eq!(model._get_text("B2"), "5001");
-    assert_eq!(late(&model), ["B3"]);
-    // its formula written, B3 runs again
-    model._set("B3", "=B1*4");
+    assert_eq!(model._get_text("B2"), "100001");
+    assert_eq!(model._get_text("D10"), "100002");
+    // B3 changed, so D12 and D13 ran again: their values are known now
+    assert_eq!(model._get_text("D12"), "9");
+    assert_eq!(model._get_text("D13"), "1");
+    assert_eq!(late(&model), ["D11"]);
+}
+
+#[test]
+fn what_reads_a_late_formula_is_late_whatever_it_makes_of_the_error() {
+    let mut model = cut();
+    // D12 runs again for Z5, and B3 is still late: IFERROR does not make 5 of it
+    model._set("Z5", "5");
     model.evaluate_changes();
-    assert_eq!(model._get_text("B3"), "8");
-    assert!(late(&model).is_empty());
+    assert_eq!(model._get_text("D12"), "#CALC!");
+    assert!(late(&model).contains(&"D12".to_string()));
+    // a late formula written over is late no longer
+    model._set("B3", "5");
+    model.evaluate_changes();
+    assert!(!late(&model).contains(&"B3".to_string()));
+    assert_eq!(model._get_text("D12"), "10");
 }
 
 #[test]
 fn a_full_evaluation_runs_the_late_formulas_again() {
-    let mut model = model();
-    model.set_evaluation_time_limit(Some(Duration::ZERO));
+    let mut model = cut();
     model.evaluate();
-    assert_eq!(late(&model), ["B2", "B3"]);
-    model.set_evaluation_time_limit(None);
-    model.evaluate();
-    assert_eq!(model._get_text("B2"), "5000");
+    assert_eq!(model._get_text("B2"), "100000");
     assert_eq!(model._get_text("B3"), "6");
     assert!(late(&model).is_empty());
+}
+
+#[test]
+fn the_conditional_formats_read_the_values_that_came_in_time() {
+    let mut model = model();
+    model
+        .add_conditional_formatting(
+            0,
+            "B1",
+            CfRuleInput::Formula {
+                formula: "=$B$1>1".to_string(),
+                format: super::conditional_formatting::red_fill(),
+                stop_if_true: false,
+            },
+        )
+        .unwrap();
+    model.set_evaluation_time_limit(Some(Duration::ZERO));
+    model.evaluate();
+    assert_eq!(model._get_text("B2"), "#CALC!");
+    let style = model.get_extended_style_for_cell(0, 1, 2).unwrap();
+    assert_eq!(style.style.fill.color, Color::Rgb("#FF0000".to_string()));
 }
 
 #[test]
@@ -88,7 +140,7 @@ fn with_a_limit_that_is_not_reached_nothing_changes() {
     let mut model = model();
     model.set_evaluation_time_limit(Some(Duration::from_secs(60)));
     model.evaluate();
-    assert_eq!(model._get_text("B2"), "5000");
+    assert_eq!(model._get_text("B2"), "100000");
     assert_eq!(model._get_text("B3"), "6");
     assert!(model.late_cells().is_empty());
 }

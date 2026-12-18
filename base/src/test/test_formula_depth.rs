@@ -250,3 +250,16 @@ fn without_another_stack_a_deep_formula_is_an_error() {
         thread.unwrap().join().unwrap();
     }
 }
+
+/// A union of references counts toward the levels of a formula as the other
+/// operators do: one of more areas than a formula has levels is an error.
+#[test]
+fn a_union_of_more_areas_than_the_bound_is_an_error() {
+    let mut model = new_empty_model();
+    model._set("B1", "5");
+    model._set("A1", &format!("=SUM(($B$1{}))", ",$B$1".repeat(99)));
+    model._set("A2", &format!("=SUM(($B$1{}))", ",$B$1".repeat(5000)));
+    model.evaluate();
+    assert_eq!(model._get_text("A1"), "500");
+    assert_eq!(model._get_text("A2"), "#ERROR!");
+}

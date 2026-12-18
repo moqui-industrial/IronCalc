@@ -2150,8 +2150,8 @@ impl<'a> Model<'a> {
         last_column: i32,
         visit: &mut impl FnMut(RangeValue<'_>) -> bool,
     ) -> bool {
-        // A long range is put down when the time is up
-        if self.evaluation.out_of_time() {
+        // A long range is put down when the time is up, looked at every 64 rows
+        if row & 63 == 0 && self.evaluation.out_of_time() {
             return false;
         }
         if self.evaluation.restart.is_none() && !self.evaluation.unwinding {
@@ -3575,7 +3575,7 @@ impl<'a> Model<'a> {
     }
 
     // Helper function that returns a defined name given the name and scope
-    fn get_parsed_defined_name(
+    pub(crate) fn get_parsed_defined_name(
         &self,
         name: &str,
         scope: Option<u32>,
