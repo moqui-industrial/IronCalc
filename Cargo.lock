@@ -721,7 +721,6 @@ dependencies = [
 name = "pyroncalc"
 version = "0.9.1"
 dependencies = [
- "bitcode",
  "ironcalc",
  "pyo3",
  "pyo3-build-config",

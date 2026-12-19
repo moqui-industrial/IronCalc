@@ -77,6 +77,9 @@ def test_bytes_roundtrip_both_apis(um):
     user = ic.UserModel.from_bytes(data)
     assert user.get_formatted_cell_value(0, 1, 1) == "3"
 
+    user = ic.create_user_model_from_bytes(data)
+    assert user.get_formatted_cell_value(0, 1, 1) == "3"
+
     raw = ic.load_from_bytes(data)
     assert raw.get_formatted_cell_value(0, 1, 1) == "3"
 
