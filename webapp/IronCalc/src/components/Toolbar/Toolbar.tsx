@@ -24,7 +24,6 @@ import {
   DecimalsArrowRight,
   DollarSign,
   Euro,
-  Funnel,
   Grid2X2,
   Grid2x2Check,
   Grid2x2X,
@@ -32,6 +31,8 @@ import {
   Italic,
   Layers,
   Link2,
+  ListFilter,
+  ListFilterPlus,
   Minus,
   PaintBucket,
   PaintRoller,
@@ -39,6 +40,7 @@ import {
   Plus,
   PoundSterling,
   Redo2,
+  RefreshCcw,
   RemoveFormatting,
   Rows3,
   ScanSquare,
@@ -47,6 +49,7 @@ import {
   SwatchBook,
   TableCellsMerge,
   TableCellsSplit,
+  Trash2,
   Type,
   Underline,
   Undo2,
@@ -56,6 +59,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { ListFilterActive, ListFilterX } from "../../icons";
 import BorderPicker from "../BorderPicker/BorderPicker";
 import { Button } from "../Button/Button";
 import { IconButton } from "../Button/IconButton";
@@ -139,6 +143,11 @@ type ToolbarProperties = {
   isConditionalFormattingOpen: boolean;
   onOpenAutoFilter: () => void;
   isAutoFilterOpen: boolean;
+  hasAutoFilter: boolean;
+  isAutoFilterActive: boolean;
+  onClearAutoFilter: () => void;
+  onReapplyAutoFilter: () => void;
+  onDeleteAutoFilter: () => void;
   onOpenNamedStyles: () => void;
   isNamedStylesOpen: boolean;
   onOpenNamedFunctions: () => void;
@@ -267,7 +276,7 @@ function Toolbar(properties: ToolbarProperties) {
                     className="ic-toolbar-zoom-button"
                     aria-label={`${t("toolbar.zoom")}: ${zoomPercent}%`}
                     style={{ gap: 0, paddingLeft: 4, paddingRight: 2 }}
-                    endIcon={<ChevronDown size={12} />}
+                    endIcon={<ChevronDown size={12} strokeWidth={2.67} />}
                   >
                     {`${zoomPercent}%`}
                   </Button>
@@ -366,7 +375,7 @@ function Toolbar(properties: ToolbarProperties) {
                 size="sm"
                 disabled={!canEdit}
                 style={{ gap: 0, paddingLeft: 4, paddingRight: 2 }}
-                endIcon={<ChevronDown size={12} />}
+                endIcon={<ChevronDown size={12} strokeWidth={2.67} />}
               >
                 {"123"}
               </Button>
@@ -694,7 +703,7 @@ function Toolbar(properties: ToolbarProperties) {
                     }
                     style={{ gap: 0, paddingLeft: 4, paddingRight: 2 }}
                     startIcon={<TableCellsMerge />}
-                    endIcon={<ChevronDown size={12} />}
+                    endIcon={<ChevronDown size={12} strokeWidth={2.67} />}
                   />
                 </Tooltip>
               </div>
@@ -741,22 +750,7 @@ function Toolbar(properties: ToolbarProperties) {
 
         <div className="ic-toolbar-divider" />
 
-        {/* Filter */}
-        <div className="ic-toolbar-button-group">
-          <Tooltip title={t("toolbar.auto_filter")}>
-            <IconButton
-              icon={<Funnel />}
-              aria-label={t("toolbar.auto_filter")}
-              pressed={properties.isAutoFilterOpen}
-              onClick={properties.onOpenAutoFilter}
-              disabled={!canEdit}
-            />
-          </Tooltip>
-        </div>
-
-        <div className="ic-toolbar-divider" />
-
-        {/* Links, checkboxes, dropdowns, etc */}
+        {/* Links, checkboxes, dropdowns, filters */}
         <div className="ic-toolbar-button-group">
           <Tooltip title={t("toolbar.add_link")}>
             <IconButton
@@ -766,6 +760,70 @@ function Toolbar(properties: ToolbarProperties) {
               disabled={!canEdit}
             />
           </Tooltip>
+        </div>
+
+        <div className="ic-toolbar-button-group">
+          {properties.hasAutoFilter ? (
+            <Menu
+              trigger={
+                <div className="ic-toolbar-menu-anchor">
+                  <Tooltip title={t("auto_filter.filters")}>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      aria-label={t("auto_filter.filters")}
+                      disabled={!canEdit}
+                      style={{ gap: 0, paddingLeft: 6, paddingRight: 2 }}
+                      startIcon={
+                        properties.isAutoFilterActive ? (
+                          <ListFilterActive />
+                        ) : (
+                          <ListFilter />
+                        )
+                      }
+                      endIcon={<ChevronDown size={12} strokeWidth={2.67} />}
+                    />
+                  </Tooltip>
+                </div>
+              }
+            >
+              <MenuItem
+                icon={<ListFilterX />}
+                onClick={properties.onClearAutoFilter}
+              >
+                {t("auto_filter.clear_filter")}
+              </MenuItem>
+              <MenuItem
+                icon={<RefreshCcw />}
+                onClick={properties.onReapplyAutoFilter}
+              >
+                {t("auto_filter.reapply")}
+              </MenuItem>
+              <MenuItem
+                icon={<Trash2 />}
+                onClick={properties.onDeleteAutoFilter}
+              >
+                {t("auto_filter.delete")}
+              </MenuItem>
+              <MenuDivider />
+              <MenuItem
+                icon={<ListFilter />}
+                onClick={properties.onOpenAutoFilter}
+              >
+                {t("auto_filter.manage_filters")}
+              </MenuItem>
+            </Menu>
+          ) : (
+            <Tooltip title={t("auto_filter.create")}>
+              <IconButton
+                icon={<ListFilterPlus />}
+                aria-label={t("auto_filter.create")}
+                pressed={properties.isAutoFilterOpen}
+                onClick={properties.onOpenAutoFilter}
+                disabled={!canEdit}
+              />
+            </Tooltip>
+          )}
         </div>
 
         <div className="ic-toolbar-divider" />

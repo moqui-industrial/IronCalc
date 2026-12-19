@@ -1,6 +1,5 @@
 use crate::{
     calc_result::CalcResult,
-    constants::{LAST_COLUMN, LAST_ROW},
     expressions::{
         parser::{ArrayNode, Node},
         token::Error,
@@ -270,37 +269,10 @@ impl<'a> Model<'a> {
                 }
                 let sheet = left.sheet;
                 let row1 = left.row;
-                let mut row2 = right.row;
                 let column1 = left.column;
-                let mut column2 = right.column;
-                if row1 == 1 && row2 == LAST_ROW {
-                    row2 = self
-                        .workbook
-                        .worksheet(sheet)
-                        .map_err(|_| {
-                            CalcResult::new_error(
-                                Error::ERROR,
-                                *cell,
-                                format!("Invalid worksheet index: '{sheet}'"),
-                            )
-                        })?
-                        .dimension()
-                        .max_row;
-                }
-                if column1 == 1 && column2 == LAST_COLUMN {
-                    column2 = self
-                        .workbook
-                        .worksheet(sheet)
-                        .map_err(|_| {
-                            CalcResult::new_error(
-                                Error::ERROR,
-                                *cell,
-                                format!("Invalid worksheet index: '{sheet}'"),
-                            )
-                        })?
-                        .dimension()
-                        .max_column;
-                }
+                let (row2, column2) = self
+                    .clip_to_used_area(sheet, row1, column1, right.row, right.column)
+                    .map_err(|message| CalcResult::new_error(Error::ERROR, *cell, message))?;
                 for row in row1..=row2 {
                     for column in column1..=column2 {
                         let cell_ref = CellReferenceIndex { sheet, row, column };

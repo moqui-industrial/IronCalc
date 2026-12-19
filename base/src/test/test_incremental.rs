@@ -459,3 +459,24 @@ fn random_edits_end_where_a_full_evaluation_ends() {
         "{incremental_steps} of {steps} steps incremental"
     );
 }
+
+#[test]
+fn whole_column_lookups_and_statistics_follow_edits_beyond_the_cached_area() {
+    let mut model = new_empty_model();
+    model._set("A1", "10");
+    model._set("B1", "=MATCH(50,A:A,1)");
+    model._set("B2", "=LARGE(A:A,1)");
+    model.evaluate();
+    assert_eq!(model._get_text("B1"), "1");
+    assert_eq!(model._get_text("B2"), "10");
+
+    let changes = edit(&mut model, "A500", "40");
+    assert!(!changes.full);
+    assert_eq!(model._get_text("B1"), "500");
+    assert_eq!(model._get_text("B2"), "40");
+
+    model.range_clear_all(&cell(0, 500, 1)).unwrap();
+    model.evaluate_changes();
+    assert_eq!(model._get_text("B1"), "1");
+    assert_eq!(model._get_text("B2"), "10");
+}

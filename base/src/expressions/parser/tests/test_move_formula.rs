@@ -700,3 +700,65 @@ fn test_move_grouped_percentage() {
     );
     assert_eq!(result, "(B4+B5)%%");
 }
+
+#[test]
+fn test_move_grouped_arithmetic_and_comparisons() {
+    let cell = CellReferenceRC {
+        sheet: "Sheet1".to_string(),
+        row: 1,
+        column: 3,
+    };
+    let mut parser = new_parser(vec![cell.sheet.clone()], vec![], HashMap::new());
+    let context = MoveContext {
+        source_sheet_name: &cell.sheet,
+        row: cell.row,
+        column: cell.column,
+        area: &Area {
+            sheet: 0,
+            row: 1,
+            column: 1,
+            width: 3,
+            height: 3,
+        },
+        target_sheet_name: &cell.sheet,
+        row_delta: 3,
+        column_delta: 1,
+    };
+    for (input, expected) in [
+        ("(A1&A2)*A3", "(B4&B5)*B6"),
+        ("A1-(A2&A3)", "B4-(B5&B6)"),
+        ("A1+(A2+A3)", "B4+(B5+B6)"),
+        ("A1<(A2<A3)", "B4<(B5<B6)"),
+        // a comparison inside a concatenation
+        ("(A1=A2)&A3", "(B4=B5)&B6"),
+        ("A1&(A2=A3)", "B4&(B5=B6)"),
+        ("A1&A2=A3", "B4&B5=B6"),
+        ("(A1+A2)&A3", "B4+B5&B6"),
+        // powers
+        ("(A1+A2)^A3", "(B4+B5)^B6"),
+        ("(A1*A2)^A3", "(B4*B5)^B6"),
+        ("(A1&A2)^A3", "(B4&B5)^B6"),
+        ("(A1=A2)^A3", "(B4=B5)^B6"),
+        ("A1^(A2+A3)", "B4^(B5+B6)"),
+        ("A1^(A2/A3)", "B4^(B5/B6)"),
+        ("A1^(A2^A3)", "B4^(B5^B6)"),
+        ("(A1^A2)^A3", "B4^B5^B6"),
+        ("A1+A2^A3", "B4+B5^B6"),
+        ("(-A1)^A2", "-B4^B5"),
+        ("-(A1^A2)", "-(B4^B5)"),
+        ("A1^-A2", "B4^-B5"),
+        ("SUM(A1:A3)^A2", "SUM(B4:B6)^B5"),
+    ] {
+        let node = parser.parse(input, &cell);
+        let moved = move_formula(&node, &context);
+        assert_eq!(moved, expected);
+        // What is written reads back as the same formula, three rows down
+        // and a column to the right
+        let target = CellReferenceRC {
+            sheet: cell.sheet.clone(),
+            row: cell.row + 3,
+            column: cell.column + 1,
+        };
+        assert_eq!(parser.parse(&moved, &target), node, "{input}");
+    }
+}

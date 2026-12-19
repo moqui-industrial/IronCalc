@@ -157,6 +157,29 @@ pub(crate) fn range_operand_needs_parentheses(node: &Node) -> bool {
     matches!(node, Node::OpIntersectKind { .. })
 }
 
+/// Comparisons, concatenation and arithmetic are left-associative, `^`
+/// included. Keep lower-precedence operands and equally binding right operands
+/// grouped in both formula writers.
+fn comparison_or_arithmetic_operand_needs_parentheses(
+    parent: &Node,
+    operand: &Node,
+    is_right: bool,
+) -> bool {
+    use Node::*;
+    let precedence = |node: &Node| match node {
+        CompareKind { .. } => Some(0),
+        OpConcatenateKind { .. } => Some(1),
+        OpSumKind { .. } => Some(2),
+        OpProductKind { .. } => Some(3),
+        OpPowerKind { .. } => Some(4),
+        _ => None,
+    };
+    match (precedence(parent), precedence(operand)) {
+        (Some(parent), Some(operand)) => operand < parent || (is_right && operand == parent),
+        _ => false,
+    }
+}
+
 /// Postfix percent binds more tightly than the binary value operators.
 fn percentage_operand_needs_parentheses(node: &Node) -> bool {
     matches!(
@@ -930,6 +953,24 @@ impl<'a> Parser<'a> {
             .map(|i| i as u32)
     }
 
+    /// The name of the table whose range holds the cell being parsed, if any
+    fn table_at_context(&self) -> Option<String> {
+        let context_sheet = self.get_sheet_index_by_name(&self.context.sheet)?;
+        let row = self.context.row;
+        let column = self.context.column;
+        self.tables.iter().find_map(|(name, table)| {
+            if self.get_sheet_index_by_name(&table.sheet_name) != Some(context_sheet) {
+                return None;
+            }
+            let (column1, row1, column2, row2) = parse_range(&table.reference).ok()?;
+            if (row1..=row2).contains(&row) && (column1..=column2).contains(&column) {
+                Some(name.clone())
+            } else {
+                None
+            }
+        })
+    }
+
     // The sheet named `name` in any case, as (index, name as the sheet is
     // called), so that `sheet1!A1` is written back as `Sheet1!A1`.
     fn resolve_sheet(&self, name: &str) -> Option<(u32, String)> {
@@ -1283,7 +1324,16 @@ impl<'a> Parser<'a> {
 
     fn parse_primary(&mut self) -> ParseResult<Node> {
         self.height = 0;
-        let next_token = self.lexer.next_token();
+        let mut next_token = self.lexer.next_token();
+        // In a cell of a table, `[Amount]` and `[[#This Row],[Amount]]` refer
+        // to that table, as `Table1[Amount]` does (Excel writes them so in a file)
+        if next_token == TokenType::LeftBracket && self.lexer.is_a1_mode() {
+            if let Some(table_name) = self.table_at_context() {
+                next_token = self
+                    .lexer
+                    .consume_unqualified_structured_reference(&table_name);
+            }
+        }
         let node = match next_token {
             TokenType::LeftParenthesis => {
                 let t = self.parse_expr()?;

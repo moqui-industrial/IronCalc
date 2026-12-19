@@ -22,6 +22,7 @@ import {
   getNewClipboardId,
 } from "../clipboard";
 import FormulaBar from "../FormulaBar/FormulaBar";
+import { guessFilterRange } from "../RightDrawer/AutoFilter/autoFilterUtil";
 import type { SaveError } from "../RightDrawer/NamedStyles/EditNamedStyle";
 import RightDrawer, {
   DEFAULT_DRAWER_WIDTH,
@@ -115,6 +116,56 @@ const Workbook = (
   // The filter drawer changes the sheet: it is not shown if the workbook is (or
   // becomes) read-only
   const isDrawerOpen = drawerOpen && (canEdit || drawerType !== "autoFilter");
+
+  /** Opens the filter drawer, creating the filter of the sheet if it has none */
+  const openAutoFilter = () => {
+    const sheet = model.getSelectedSheet();
+    if (!model.getAutoFilter(sheet)) {
+      try {
+        model.setAutoFilter(sheet, {
+          range: guessFilterRange(model),
+          columns: [],
+        });
+        setRedrawId((id) => id + 1);
+      } catch {
+        // The drawer then offers to create it and shows why that fails
+      }
+    }
+    openDrawer("autoFilter");
+  };
+
+  /** Changes the filter of the sheet; an error is shown in a dialog */
+  const updateAutoFilter = (update: (sheet: number) => void) => {
+    try {
+      update(model.getSelectedSheet());
+    } catch (e) {
+      setAlertDialog({
+        title: t("error_dialog.error_filter"),
+        message: e instanceof Error ? e.message : `${e}`,
+      });
+    }
+    setRedrawId((id) => id + 1);
+  };
+
+  /** Shows every row again: the filter stays, without criteria or sort */
+  const clearAutoFilter = () =>
+    updateAutoFilter((sheet) => {
+      const autoFilter = model.getAutoFilter(sheet);
+      if (autoFilter) {
+        model.setAutoFilter(sheet, { ...autoFilter, columns: [], sort: null });
+      }
+    });
+
+  const reapplyAutoFilter = () =>
+    updateAutoFilter((sheet) => model.applyAutoFilter(sheet));
+
+  const deleteAutoFilter = () =>
+    updateAutoFilter((sheet) => {
+      model.deleteAutoFilter(sheet);
+      if (drawerType === "autoFilter") {
+        setDrawerOpen(false);
+      }
+    });
 
   // While the filter drawer is open the sheet outlines the range of its filter
   const isAutoFilterOpen = isDrawerOpen && drawerType === "autoFilter";
@@ -1166,8 +1217,16 @@ const Workbook = (
           isConditionalFormattingOpen={
             isDrawerOpen && drawerType === "conditionalFormatting"
           }
-          onOpenAutoFilter={() => openDrawer("autoFilter")}
+          onOpenAutoFilter={openAutoFilter}
           isAutoFilterOpen={isAutoFilterOpen}
+          hasAutoFilter={!!model.getAutoFilter(model.getSelectedSheet())}
+          isAutoFilterActive={
+            (model.getAutoFilter(model.getSelectedSheet())?.columns.length ??
+              0) > 0
+          }
+          onClearAutoFilter={clearAutoFilter}
+          onReapplyAutoFilter={reapplyAutoFilter}
+          onDeleteAutoFilter={deleteAutoFilter}
           onOpenNamedStyles={actions.openNamedStyles}
           isNamedStylesOpen={isDrawerOpen && drawerType === "namedStyles"}
           onOpenNamedFunctions={actions.openNamedFunctions}

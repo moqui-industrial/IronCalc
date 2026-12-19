@@ -1635,22 +1635,25 @@ impl<'a> Model<'a> {
         if !whole_rows && !whole_columns {
             return Ok((row2, column2));
         }
-        let dimension = self
-            .workbook
-            .worksheet(sheet)
-            .map_err(|_| format!("Invalid worksheet index: '{sheet}'"))?
-            .dimension();
-        let last_row = if whole_rows { dimension.max_row } else { row2 };
-        let last_column = if whole_columns {
-            dimension.max_column
-        } else {
-            column2
-        };
+        let (max_row, max_column) = self.used_area(sheet)?;
+        let last_row = if whole_rows { max_row } else { row2 };
+        let last_column = if whole_columns { max_column } else { column2 };
         // The remainder: the rows below the used area over the whole width,
         // and the columns beyond it within the rows that are walked.
         self.record_seen_empty_range(sheet, last_row + 1, column1, row2, column2);
         self.record_seen_empty_range(sheet, row1, last_column + 1, last_row, column2);
         Ok((last_row, last_column))
+    }
+
+    /// SheetData caches the bounds across passes and updates them on writes,
+    /// including spills. A removal or move invalidates them at the source.
+    pub(crate) fn used_area(&self, sheet: u32) -> Result<(i32, i32), String> {
+        let dimension = self
+            .workbook
+            .worksheet(sheet)
+            .map_err(|_| format!("Invalid worksheet index: '{sheet}'"))?
+            .dimension();
+        Ok((dimension.max_row, dimension.max_column))
     }
 
     /// Checks, on behalf of the dynamic anchor about to commit, whether writing

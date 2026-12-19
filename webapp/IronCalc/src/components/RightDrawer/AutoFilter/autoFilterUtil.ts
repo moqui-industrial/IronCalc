@@ -5,6 +5,7 @@ import type {
   FilterOperator,
   FilterValue,
   MergedCell,
+  Model,
 } from "@ironcalc/wasm";
 import { columnNameFromNumber } from "@ironcalc/wasm";
 
@@ -185,6 +186,32 @@ export function dataRegionAround(
   return range;
 }
 
+/** The range for a new filter: the selected one or, if it is a single cell,
+ *  the data around it */
+export function guessFilterRange(model: Model): string {
+  const {
+    sheet,
+    row,
+    column,
+    range: [rowStart, columnStart, rowEnd, columnEnd],
+  } = model.getSelectedView();
+  if (rowStart !== rowEnd || columnStart !== columnEnd) {
+    return filterRangeToString({
+      rowStart: Math.min(rowStart, rowEnd),
+      columnStart: Math.min(columnStart, columnEnd),
+      rowEnd: Math.max(rowStart, rowEnd),
+      columnEnd: Math.max(columnStart, columnEnd),
+    });
+  }
+  return filterRangeToString(
+    dataRegionAround(
+      row,
+      column,
+      (r, c) => model.getFormattedCellValue(sheet, r, c) === "",
+    ),
+  );
+}
+
 // What the user picks in a condition. The model only has the six comparison
 // operators: the text ones are written as wildcards and the blank ones as a
 // comparison with the empty string.
@@ -363,6 +390,37 @@ export function filterOfAllValues(all: FilterValue[]): ValuesFilter {
     type: "Values",
     values: all.map((v) => v.value).filter((value) => value !== ""),
     blanks: all.some((v) => v.value === ""),
+  };
+}
+
+/** The values that contain `search`, ignoring the case. Blanks are searched by
+ *  the label they are listed with. */
+export function searchValues(
+  all: FilterValue[],
+  search: string,
+  blanksLabel: string,
+): FilterValue[] {
+  const query = search.trim().toLowerCase();
+  return all.filter((v) =>
+    (v.value || blanksLabel).toLowerCase().includes(query),
+  );
+}
+
+/** Ticks or unticks some values of the filter. The others stay as they are. */
+export function tickValues(
+  filter: ValuesFilter,
+  changed: FilterValue[],
+  checked: boolean,
+): ValuesFilter {
+  const keys = new Set(changed.map((v) => v.value.toLowerCase()));
+  const others = filter.values.filter((v) => !keys.has(v.toLowerCase()));
+  const ticked = checked
+    ? changed.map((v) => v.value).filter((value) => value !== "")
+    : [];
+  return {
+    ...filter,
+    values: [...others, ...ticked],
+    blanks: keys.has("") ? checked : filter.blanks,
   };
 }
 
